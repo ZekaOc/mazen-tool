@@ -1,0 +1,197 @@
+// Turns one page's HTML into the facts the scoring uses. Runs in the visitor's browser (DOMParser),
+// so nothing heavy happens on the server.
+const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu;
+export const countWords = (t) => (String(t).match(WORD_RE) || []).length;
+
+// textContent glues neighbouring blocks together ("TitlePrice"); join text nodes with spaces instead
+function textOf(el) {
+  if (!el) return "";
+  const w = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  for (let n = w.nextNode(); n; n = w.nextNode()) parts.push(n.nodeValue);
+  return clean(parts.join(" "));
+}
+
+function hash(str) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+  }
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+export function extractPage(html, pageUrl, headers = {}) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const $ = (s, root = doc) => root.querySelector(s);
+  const $$ = (s, root = doc) => [...root.querySelectorAll(s)];
+  const base = (() => { try { return new URL($("base[href]")?.getAttribute("href") || pageUrl, pageUrl); } catch { return new URL(pageUrl); } })();
+  const origin = new URL(pageUrl);
+  const host = origin.hostname.replace(/^www\./, "");
+  const abs = (h) => { try { return new URL(h, base).href.split("#")[0]; } catch { return null; } };
+  const meta = (sel) => $$(sel).map((e) => clean(e.getAttribute("content")));
+
+  // ---------- head ----------
+  let titleEls = $$("head title");
+  if (!titleEls.length) titleEls = $$("title").filter((t) => !t.closest("svg")).slice(0, 1);
+  const titles = titleEls.map((e) => clean(e.textContent));
+  const descriptions = meta('meta[name="description" i]');
+  const robotsMeta = meta('meta[name="robots" i], meta[name="googlebot" i]').join(", ").toLowerCase();
+  const xRobots = String(headers.robots || "").toLowerCase();
+  const canonicals = $$('link[rel="canonical" i]').map((e) => abs(e.getAttribute("href"))).filter(Boolean);
+  const hreflang = $$('link[rel="alternate" i][hreflang]').map((e) => ({ lang: e.getAttribute("hreflang"), href: abs(e.getAttribute("href")) }));
+  const og = {
+    title: meta('meta[property="og:title" i]')[0] || null,
+    description: meta('meta[property="og:description" i]')[0] || null,
+    image: meta('meta[property="og:image" i]')[0] || null,
+    type: meta('meta[property="og:type" i]')[0] || null,
+  };
+  const twitterCard = meta('meta[name="twitter:card" i]')[0] || null;
+  const viewport = $('meta[name="viewport" i]')?.getAttribute("content") ?? null;
+  const charset = $("meta[charset]")?.getAttribute("charset") ||
+    (/charset=/i.test($('meta[http-equiv="content-type" i]')?.getAttribute("content") || "") ? "set" : null) ||
+    (/charset=/i.test(headers.ctype || "") ? "header" : null);
+  const htmlEl = doc.documentElement;
+  const lang = htmlEl.getAttribute("lang") || null;
+  const dir = htmlEl.getAttribute("dir") || null;
+  const favicon = $$('link[rel~="icon" i]').length > 0;
+
+  // ---------- structured data ----------
+  const schema = { items: [], errors: [], microdata: [] };
+  for (const e of $$('script[type="application/ld+json" i]')) {
+    const raw = (e.textContent || "").trim();
+    if (!raw) continue;
+    try {
+      const data = JSON.parse(raw.replace(/^\s*<!--|-->\s*$/g, ""));
+      const visit = (node) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) return node.forEach(visit);
+        if (node["@graph"]) visit(node["@graph"]);
+        if (node["@type"]) {
+          const types = [].concat(node["@type"]).map(String);
+          schema.items.push({ types, keys: Object.keys(node).filter((k) => !k.startsWith("@")), sample: summarize(node) });
+        }
+      };
+      visit(data);
+    } catch (err) {
+      schema.errors.push(String(err.message).slice(0, 140));
+    }
+  }
+  for (const e of $$("[itemscope][itemtype]")) {
+    const t = String(e.getAttribute("itemtype")).split("/").pop();
+    if (t && !schema.microdata.includes(t)) schema.microdata.push(t);
+  }
+
+  // ---------- links ----------
+  const links = [];
+  const seen = new Set();
+  for (const e of $$("a[href]")) {
+    const raw = (e.getAttribute("href") || "").trim();
+    if (!raw || /^(javascript:|mailto:|tel:|#|whatsapp:|sms:)/i.test(raw)) continue;
+    const href = abs(raw);
+    if (!href || !/^https?:/.test(href)) continue;
+    const text = textOf(e) || clean(e.querySelector("img")?.getAttribute("alt")) || clean(e.getAttribute("aria-label")) || "";
+    const rel = String(e.getAttribute("rel") || "").toLowerCase();
+    const key = href + "|" + rel.includes("nofollow");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let internal = false;
+    try { internal = new URL(href).hostname.replace(/^www\./, "") === host; } catch {}
+    if (links.length < 600) links.push({ href, text: text.slice(0, 80), nofollow: rel.includes("nofollow"), internal });
+  }
+
+  // ---------- images ----------
+  const images = [];
+  for (const el of $$("img")) {
+    const src = el.getAttribute("src") || el.getAttribute("data-src") || el.getAttribute("data-lazy-src") || (el.getAttribute("srcset") || "").split(/[ ,]/)[0];
+    if (!src || src.startsWith("data:image/svg")) continue;
+    const full = src.startsWith("data:") ? "data:" : abs(src);
+    const ext = (/\.(\w{3,4})(?:$|\?)/.exec(full || "")?.[1] || "").toLowerCase();
+    const pic = el.parentElement?.tagName === "PICTURE" ? el.parentElement : null;
+    const inPicture = !!pic?.querySelector('source[type="image/webp"], source[type="image/avif"]');
+    if (images.length < 300) images.push({
+      src: (full || "").slice(0, 300),
+      alt: el.hasAttribute("alt") ? clean(el.getAttribute("alt")) : null,
+      dims: !!(el.getAttribute("width") && el.getAttribute("height")),
+      lazy: (el.getAttribute("loading") || "").toLowerCase() === "lazy" || el.hasAttribute("data-src") || el.hasAttribute("data-lazy-src"),
+      ext: inPicture ? "webp" : ext,
+    });
+  }
+
+  // mixed content
+  let mixed = 0;
+  if (origin.protocol === "https:") {
+    for (const e of $$("img[src], script[src], link[rel=stylesheet][href], iframe[src], video[src], audio[src], source[src]")) {
+      const v = e.getAttribute("src") || e.getAttribute("href") || "";
+      if (/^http:\/\//i.test(v)) mixed++;
+    }
+  }
+
+  // ---------- headings ----------
+  const headings = $$("h1,h2,h3,h4,h5,h6").slice(0, 120).map((e) => ({ l: Number(e.tagName[1]), t: textOf(e).slice(0, 200) }));
+
+  // ---------- content ----------
+  $$("script,style,noscript,template,svg,iframe").forEach((e) => e.remove());
+  const body = doc.body || doc.documentElement;
+  const fullText = textOf(body);
+  let main = $("main");
+  if (!main || countWords(textOf(main)) < 40) main = $("article");
+  let mainEl;
+  if (main && countWords(textOf(main)) >= 40) mainEl = main;
+  else {
+    $$("header,footer,nav,aside,[role=navigation],[role=banner],[role=contentinfo],.menu,.navbar,.footer,.header,#header,#footer").forEach((e) => e.remove());
+    mainEl = body;
+  }
+  const contentText = textOf(mainEl);
+  const wordCount = countWords(contentText);
+  const paragraphs = $$("p", mainEl).map((e) => textOf(e)).filter((p) => countWords(p) >= 8);
+  const intro = (paragraphs[0] || contentText).split(" ").slice(0, 100).join(" ");
+  const norm = contentText.toLowerCase().replace(/[ً-ْ]/g, "");
+  const contentHash = wordCount >= 30 ? hash(norm) : null;
+
+  // ---------- page type ----------
+  const allTypes = schema.items.flatMap((i) => i.types).concat(schema.microdata);
+  let path = origin.pathname.toLowerCase();
+  try { path = decodeURIComponent(origin.pathname).toLowerCase(); } catch {}
+  let type = "page";
+  if (origin.pathname === "/" || origin.pathname === "") type = "home";
+  else if (allTypes.some((t) => /^Product$/i.test(t)) || /\/(product|products|p|item|shop\/[^/]+\/[^/]+)\/|\/منتج/.test(path) || og.type === "product") type = "product";
+  else if (allTypes.some((t) => /Article|BlogPosting|NewsArticle/i.test(t)) || /\/(blog|blogs|article|articles|news|post|posts|مقال|مدونة)\//.test(path) || og.type === "article") type = "article";
+  else if (/\/(category|categories|collections?|product-category|shop|tag|تصنيف|قسم)\b/.test(path)) type = "category";
+
+  return {
+    title: titles[0] ?? null,
+    titleCount: titles.length,
+    description: descriptions[0] ?? null,
+    descriptionCount: descriptions.length,
+    robots: [robotsMeta, xRobots].filter(Boolean).join(", "),
+    noindex: /noindex|none/.test(robotsMeta + " " + xRobots),
+    nofollowPage: /nofollow|none/.test(robotsMeta),
+    canonicals, hreflang, og, twitterCard, viewport, charset, lang, dir, favicon,
+    schema, headings, images, links, mixed,
+    wordCount, contentText: contentText.slice(0, 25000), intro, contentHash,
+    paragraphs: paragraphs.length,
+    textRatio: html.length ? Math.round((fullText.length / html.length) * 100) : 0,
+    htmlBytes: html.length,
+    type,
+  };
+}
+
+function summarize(node) {
+  const pick = {};
+  for (const k of ["name", "headline", "price", "priceCurrency", "author", "datePublished", "ratingValue"]) {
+    if (node[k] !== undefined) pick[k] = typeof node[k] === "object" ? (node[k]?.name || "[object]") : String(node[k]).slice(0, 80);
+  }
+  if (node.offers) {
+    const o = [].concat(node.offers)[0] || {};
+    pick.offers = { price: o.price ?? o.lowPrice ?? null, priceCurrency: o.priceCurrency ?? null, availability: o.availability ?? null };
+  }
+  if (node.aggregateRating) pick.aggregateRating = true;
+  if (node.review) pick.review = true;
+  if (node.image) pick.image = true;
+  if (node.itemListElement) pick.items = [].concat(node.itemListElement).length;
+  if (node.mainEntity) pick.mainEntity = [].concat(node.mainEntity).length;
+  return pick;
+}

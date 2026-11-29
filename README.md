@@ -1,53 +1,15 @@
 # Mazen Tool
 
-أداة لتحليل السيو الداخلي والتقني لأي موقع عربي أو إنجليزي. تفحص الأداة الصفحات وتعطي كل قسم درجة من 100، ومعها المشكلات وطريقة حلها.
+تحليل On-Page و Technical لأي موقع عربي أو إنجليزي. يعمل على Cloudflare Pages.
 
-**الأقسام:** الميتا، العناوين، المحتوى، الصور، الكلمات المفتاحية (منها الكلمات المكررة على أكثر من صفحة، والصفحات بلا كلمة واضحة)، الروابط الداخلية، السكيما، السيو التقني، السرعة، الجوال (مع لقطة شاشة حقيقية).
+## إعدادات Cloudflare Pages
+- Framework preset: None
+- Build command: `node organize.mjs`
+- Build output directory: `public`
+- Environment variable: `PAGESPEED_API_KEY` (مفتاح Google PageSpeed Insights API)
 
-**المزايا:** آخر 15 تحليل بيتحفظوا على الجهاز (مفيش صفحة لعرضهم)، ويمكن تصديرها PDF أو CSV أو JSON. الواجهة عربي وإنجليزي، وفيها انترو اللوجو.
+الملفات في الريبو كلها في مستوى واحد، والأمر `organize.mjs` يرتبها وقت النشر:
+- `fetch.js` و `psi.js` ← `functions/api/` (وسيط يجلب الصفحات ويمرر طلب PageSpeed)
+- ملفات الواجهة ← `public/`
 
-## الرفع على Netlify (مرة واحدة)
-
-1. ارفع المجلد على GitHub، أو استخدم Netlify CLI:
-   ```
-   npm install
-   npx netlify-cli deploy --prod
-   ```
-   الإعدادات كلها في `netlify.toml`: مجلد النشر `public` والدوال في `netlify/functions`.
-2. من Netlify افتح **Project configuration → Environment variables** وأضف متغيرًا:
-   - الاسم: `PAGESPEED_API_KEY`
-   - القيمة: مفتاح PageSpeed اللي اتعمل في مشروع Google Cloud اسمه **fuonkh** (اسم المفتاح: SEO Tool - PageSpeed)
-   - النطاق (Scope): Functions
-3. اعمل Redeploy بعد إضافة المتغير.
-
-لو المتغير مش موجود، باقي الأقسام هتشتغل عادي، لكن قسمي السرعة والجوال هيظهر عليهم «لم يُقَس».
-
-## التشغيل على جهازك
-
-```
-npm install
-node dev/server.mjs                  # الأداة على http://localhost:8888
-FAKE_PSI=1 node dev/server.mjs       # من غير ما يتصل بجوجل (بيانات PageSpeed تجريبية)
-```
-السيرفر المحلي بيشغّل كمان موقع تجريبي فيه مشكلات معروفة على `http://localhost:8099`. اكتب العنوان ده في خانة النطاق عشان تجرب الأداة.
-
-## الملفات
-
-| المسار | الدور |
-|---|---|
-| `netlify/functions/discover.mjs` | يقرأ robots.txt وخريطة الموقع، ويفحص HTTPS ونسختي www وبدونها |
-| `netlify/functions/page.mjs` | يحمّل الصفحة ويستخرج بياناتها (`lib/extract.mjs`) |
-| `netlify/functions/psi.mjs` | يتصل بـ Google PageSpeed ويرجّع الدرجات ولقطات الشاشة |
-| `netlify/functions/linkcheck.mjs` | يفحص حالة الروابط الداخلية |
-| `public/js/engine.js` | يدير التحليل: الزحف وPageSpeed وفحص الروابط |
-| `public/js/checks.js` | كل الفحوصات وطريقة حساب الدرجات |
-| `public/js/keywords.js` | استخراج الكلمة المستهدفة للعربي والإنجليزي |
-| `public/js/i18n.js` | نصوص الواجهة وأسماء المشكلات وطرق الحل (عربي وإنجليزي) |
-| `DESIGN.md` | قرارات التصميم |
-
-## الحدود
-
-- بيتحلل لحد 1000 صفحة في المرة الواحدة.
-- قياس PageSpeed بيتعمل على الصفحة الرئيسية بس (موبايل وديسكتوب).
-- مفيش تحليل باك لينكات ولا أوف بيدج.
-- المواقع اللي بتعرض محتواها بالجافاسكريبت بس (من غير HTML من السيرفر) هتطلع فيها كلمات أقل من الحقيقي.
+تحليل الصفحات نفسه يتم في متصفح الزائر، لذلك يبقى استهلاك الخادم داخل حدود الخطة المجانية.

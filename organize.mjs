@@ -1,10 +1,10 @@
-// Netlify runs this before deploying: it sorts the flat repo files into the folders the site needs.
+// Cloudflare Pages runs this as the build command. The repo is flat (no folders), so it sorts
+// the files into the layout Pages needs: public/ for the site and functions/api/ for the server.
 import fs from "node:fs";
 import path from "node:path";
 const place = (f) => {
-  if (["discover.mjs", "page.mjs", "psi.mjs", "linkcheck.mjs"].includes(f)) return "netlify/functions";
-  if (["net.mjs", "extract.mjs"].includes(f)) return "lib";
-  if (["app.js", "checks.js", "engine.js", "export.js", "i18n.js", "keywords.js", "lens.js", "logo.js", "store.js"].includes(f)) return "public/js";
+  if (["fetch.js", "psi.js"].includes(f)) return "functions/api";
+  if (["app.js", "checks.js", "engine.js", "export.js", "i18n.js", "keywords.js", "lens.js", "logo.js", "store.js", "extract.js", "remote.js"].includes(f)) return "public/js";
   if (["index.html", "styles.css", "intro.css"].includes(f)) return "public";
   if (f.endsWith(".woff2")) return "public/fonts";
   if (/^(zeka-.*\.svg|favicon-\d+\.png)$/.test(f)) return "public/brand";
