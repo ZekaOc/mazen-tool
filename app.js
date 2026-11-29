@@ -1,4 +1,4 @@
-import { STR, ISSUES } from "./i18n.js";
+import { STR, ISSUES, PASS } from "./i18n.js";
 import { analyze } from "./engine.js";
 import { saveReport, getReport } from "./store.js";
 import { exportCSV, exportJSON, exportPDF } from "./export.js";
@@ -142,88 +142,162 @@ async function run(domain, limit) {
 }
 
 // ================= REPORT =================
+const statusOf = (sc) => sc == null ? "na" : sc >= 90 ? "good" : sc >= 50 ? "mid" : "bad";
+const statusLabel = (sc) => ({ good: T.status_good, mid: T.status_mid, bad: T.status_bad, na: T.not_measured })[statusOf(sc)];
+const countUp = (n) => `<b class="num" data-count="${n}">${n}</b>`;
+const sevBadge = (sev) => `<span class="sev sev-${sev}">${T["sev_" + sev]}</span>`;
+
 async function renderReport(id) {
   const r = await getReport(id).catch(() => null);
   if (!r) { location.hash = "#/"; return; }
   document.title = `${r.domain} · ${r.overall}/100 · ${T.brand}`;
-  const secName = (sid) => T.sec[sid][0];
+  const sevCount = (s, sev) => s.issues.filter((i) => i.sev === sev).length;
   app.innerHTML = `${nav("report")}
   <main>
     <div class="wrap print-head">${T.brand} · ${T.print_title}</div>
-    <section class="wrap report-head">
+    <section class="wrap report-head reveal">
       <div>
         <h1>${esc(r.domain)}</h1>
         <div class="meta">${T.analyzed_on} ${fmtDate(r.createdAt)} · ${T.pages_analyzed(r.pages.length)}</div>
       </div>
       <div class="actions">
-        <button class="btn ghost small" data-act="export-menu" aria-haspopup="true" aria-expanded="false">${T.export}</button>
+        <button class="btn ghost small" data-act="export-menu" aria-haspopup="true" aria-expanded="false">${icon.download}${T.export}</button>
         <div class="menu" hidden>
           <button data-act="pdf">${T.export_pdf}</button>
           <button data-act="csv">${T.export_csv}</button>
           <button data-act="json">${T.export_json}</button>
         </div>
-        <button class="btn small" data-act="rerun">${T.reanalyze}</button>
+        <button class="btn small" data-act="rerun">${icon.refresh}${T.reanalyze}</button>
       </div>
     </section>
-    <section class="wrap overview">
-      <div>
+
+    <section class="wrap hero-score reveal">
+      <div class="score-card st-${statusOf(r.overall)}">
         <p class="overall-label">${T.overall}</p>
-        <div class="big-score num"><b>${r.overall}</b><span>/100</span></div>
-        <div style="margin-top:22px">${ruler(r.overall, true)}</div>
-        <div class="sev-counts">${["critical", "warning", "notice"].map((s) => `<div>${glyph(s)}<b class="num">${r.counts[s]}</b><span>${T["sev_" + s]}</span></div>`).join("")}</div>
+        <div class="big-score">${countUp(r.overall)}<span>/100</span></div>
+        <span class="status">${statusLabel(r.overall)}</span>
+        <div class="meter"><i style="--w:${r.overall}%"></i></div>
+        <div class="sev-counts">${["critical", "warning", "notice"].map((sv) => `<div class="sevc sevc-${sv}"><b class="num">${r.counts[sv]}</b><span>${T["sev_" + sv]}</span></div>`).join("")}</div>
       </div>
-      <ul class="index">${r.sections.map((s) => `<li><a href="#sec-${s.id}" data-jump="${s.id}"><span class="name">${secName(s.id)}</span><span class="score num">${s.score ?? "—"}</span>${ruler(s.score)}</a></li>`).join("")}</ul>
+      <div class="sec-grid">${r.sections.map((s) => `
+        <a class="sec-card st-${statusOf(s.score)}" style="--n:${r.sections.indexOf(s)}" href="#sec-${s.id}" data-jump="${s.id}">
+          <span class="name">${T.sec[s.id][0]}</span>
+          <span class="sc">${s.score == null ? "—" : countUp(s.score)}</span>
+          <span class="meter"><i style="--w:${s.score ?? 0}%"></i></span>
+          <span class="mini">${s.score == null ? T.not_measured : ["critical", "warning", "notice"].map((sv) => sevCount(s, sv) ? `<em class="dot-${sv}">${sevCount(s, sv)}</em>` : "").join("") || `<em class="dot-pass">✓</em>`}</span>
+        </a>`).join("")}</div>
     </section>
+
+    <nav class="sec-tabs" aria-label="sections"><div class="wrap">${r.sections.map((s) => `<a href="#sec-${s.id}" data-jump="${s.id}" class="st-${statusOf(s.score)}"><i></i>${T.sec[s.id][0]}<b class="num">${s.score ?? "—"}</b></a>`).join("")}</div></nav>
+
     ${r.sections.map((s) => sectionHTML(s, r)).join("")}
   </main>${footer()}`;
 
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   app.querySelectorAll("[data-jump]").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault();
-    document.getElementById("sec-" + a.dataset.jump).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    document.getElementById("sec-" + a.dataset.jump).scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
   }));
-  app.querySelectorAll(".issue > button").forEach((b) => b.addEventListener("click", () => {
-    const li = b.parentElement, open = li.getAttribute("aria-expanded") === "true";
-    li.setAttribute("aria-expanded", String(!open)); b.setAttribute("aria-expanded", String(!open));
-    li.querySelector(".detail").hidden = open;
+  app.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
+    const row = app.querySelector(`#${b.dataset.toggle}`);
+    const open = row.hidden;
+    row.hidden = !open;
+    b.setAttribute("aria-expanded", String(open));
+    b.closest("tr").classList.toggle("open", open);
+    b.querySelector(".lbl").textContent = open ? T.hide_pages : b.dataset.label;
   }));
   const menu = app.querySelector(".menu"), mbtn = app.querySelector('[data-act="export-menu"]');
   mbtn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; mbtn.setAttribute("aria-expanded", String(!menu.hidden)); });
-  document.addEventListener("click", () => { if (menu) menu.hidden = true; }, { once: true });
+  document.addEventListener("click", () => { if (menu) menu.hidden = true; });
   app.querySelector('[data-act="pdf"]').addEventListener("click", () => exportPDF());
   app.querySelector('[data-act="csv"]').addEventListener("click", () => exportCSV(r, lang));
   app.querySelector('[data-act="json"]').addEventListener("click", () => exportJSON(r));
   app.querySelector('[data-act="rerun"]').addEventListener("click", () => run(r.origin, r.settings?.limit || 100));
+  animateReport(reduce);
+}
+
+// numbers count up, meters and rulers fill, blocks rise in as they enter the screen
+function animateReport(reduce) {
+  const els = app.querySelectorAll(".reveal, .section");
+  const run = (el) => {
+    el.classList.add("in");
+    el.querySelectorAll("[data-count]").forEach((b) => {
+      if (b.dataset.done) return; b.dataset.done = 1;
+      const to = +b.dataset.count, t0 = performance.now(), dur = 900;
+      if (reduce) return;
+      const step = (t) => { const k = Math.min(1, (t - t0) / dur); b.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
+      b.textContent = 0; requestAnimationFrame(step);
+    });
+  };
+  if (reduce || !("IntersectionObserver" in window)) { els.forEach(run); return; }
+  const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) { run(e.target); io.unobserve(e.target); } }), { threshold: 0.08 });
+  els.forEach((el) => io.observe(el));
+  // highlight the current section in the sticky tabs
+  const tabs = [...app.querySelectorAll(".sec-tabs a")];
+  const spy = new IntersectionObserver((ents) => ents.forEach((e) => {
+    if (!e.isIntersecting) return;
+    tabs.forEach((t) => t.classList.toggle("active", t.dataset.jump === e.target.id.slice(4)));
+    app.querySelector(".sec-tabs a.active")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }), { rootMargin: "-45% 0px -50% 0px" });
+  app.querySelectorAll(".section").forEach((s) => spy.observe(s));
+}
+
+const icon = {
+  download: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>`,
+  refresh: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>`,
+  eye: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>`,
+};
+
+let rowSeq = 0;
+function issuesTable(s) {
+  if (!s.issues.length) return s.score == null ? "" : `<div class="all-good">${icon.check}${T.no_issues}</div>`;
+  return `<div class="table-wrap"><table class="itable">
+    <thead><tr><th>${T.th_sev}</th><th>${T.th_issue}</th><th>${T.th_affected}</th><th></th></tr></thead>
+    <tbody>${s.issues.map((i) => {
+      const [title, fix] = issueText(i);
+      const id = `d${++rowSeq}`;
+      const pct = i.site ? 100 : Math.round((i.count / (i.total || 1)) * 100);
+      const affected = i.site ? `<span class="site">${esc(i.note || i.lh?.display || "Site-wide")}</span>`
+        : `<div class="aff"><span class="num">${i.count} / ${i.total}</span><span class="bar sev-${i.sev}"><i style="--w:${pct}%"></i></span></div>`;
+      const pages = i.pages || [];
+      const urls = pages.length ? `<table class="utable"><thead><tr><th>${T.th_url}</th><th>${T.th_detail}</th></tr></thead><tbody>${pages.map((p) => `<tr><td><a class="url" href="${esc(p.url)}" target="_blank" rel="noopener"><bdi>${esc(short(p.url))}</bdi></a></td><td dir="auto">${esc(p.note || "")}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">${T.no_detail_pages}</p>`;
+      const label = pages.length ? T.view_pages(pages.length) : T.how_fix;
+      return `<tr class="irow">
+        <td>${sevBadge(i.sev)}</td>
+        <td class="ititle" dir="${i.lh ? "auto" : T.dir}">${esc(title)}</td>
+        <td>${affected}</td>
+        <td class="act"><button class="btn-row" data-toggle="${id}" data-label="${esc(label)}" aria-expanded="false" aria-controls="${id}">${icon.eye}<span class="lbl">${esc(label)}</span></button></td>
+      </tr>
+      <tr class="idetail" id="${id}" hidden><td colspan="4"><div class="detail-in">
+        ${fix ? `<div class="fixbox"><b>${T.how_fix}</b><span dir="${i.lh ? "auto" : T.dir}">${esc(fix)}</span></div>` : ""}
+        ${urls}
+      </div></td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+function passedList(s) {
+  if (!s.passed.length) return "";
+  return `<div class="passed-block"><h3>${icon.check}${T.passed} <span class="num">${s.passed.length}</span></h3>
+    <ul class="passed-grid">${s.passed.map((id) => `<li>${icon.check}<span dir="${T.dir}">${esc(PASS[id]?.[lang] || ISSUES[id]?.[lang]?.[0] || id)}</span></li>`).join("")}</ul></div>`;
 }
 
 function sectionHTML(s, r) {
   const [name, desc] = T.sec[s.id];
   const na = s.score == null;
-  const total = (i) => i.site ? "" : T.affected(i.count, i.total);
-  const issues = s.issues.length ? `<ul class="issues">${s.issues.map((i) => {
-    const [title, fix] = issueText(i);
-    const note = i.note || i.lh?.display;
-    const urls = (i.pages || []).map((p) => `<li><a class="url" href="${esc(p.url)}" target="_blank" rel="noopener"><bdi>${esc(short(p.url))}</bdi></a>${p.note ? `<span class="note">${esc(p.note)}</span>` : ""}</li>`).join("");
-    return `<li class="issue" aria-expanded="false">
-      <button aria-expanded="false">${glyph(i.sev)}<span class="title" dir="auto">${esc(title)}</span><span class="count num">${note && i.site ? esc(note) : total(i)}</span>${chev}</button>
-      <div class="detail" hidden>
-        ${fix ? `<p class="fix"><b>${T.how_fix}</b> <span dir="auto">${esc(fix)}</span></p>` : ""}
-        ${urls ? `<ul class="urls">${urls}</ul>` : ""}
-      </div></li>`;
-  }).join("")}</ul>` : `<p class="empty-ok">${na ? "" : T.no_issues}</p>`;
-  const passed = s.passed.length ? `<details class="passed"><summary>${T.passed}: ${s.passed.length}</summary><ul>${s.passed.map((id) => `<li>${esc(ISSUES[id]?.[lang]?.[0] || id)}</li>`).join("")}</ul></details>` : "";
   const side = sidePanel(s, r);
   const wide = s.id === "mobile" || s.id === "speed" || s.id === "keywords";
-  return `<section class="section wrap" id="sec-${s.id}" aria-labelledby="h-${s.id}">
+  return `<section class="section wrap st-${statusOf(s.score)}" id="sec-${s.id}" aria-labelledby="h-${s.id}">
     <div class="sec-head">
       <div><h2 id="h-${s.id}">${name}</h2><p>${desc}</p></div>
-      <div class="sec-score num"><b>${na ? "—" : s.score}</b><span>${na ? T.not_measured : "/100"}</span></div>
-      ${ruler(s.score)}
+      <div class="sec-score"><div>${na ? "<b>—</b>" : countUp(s.score)}<span>${na ? "" : "/100"}</span></div><span class="status">${statusLabel(s.score)}</span></div>
+      <div class="meter wide"><i style="--w:${s.score ?? 0}%"></i></div>
     </div>
     ${na ? `<p class="muted">${T.not_measured_note}</p>` : ""}
     ${s.id === "mobile" ? mobileShots(s) : ""}
     ${s.id === "speed" && !na ? speedPanel(s) : ""}
     <div class="sec-body ${wide || !side ? "full" : ""}">
-      <div>${issues}${passed}</div>
+      <div>${issuesTable(s)}${passedList(s)}</div>
       ${!wide && side ? `<aside class="panel">${side}</aside>` : ""}
     </div>
     ${s.id === "keywords" ? keywordsExtra(s) : ""}
@@ -236,13 +310,13 @@ function sidePanel(s, r) {
   const d = s.data || {};
   const tname = (t) => T["t_" + t] || t;
   switch (s.id) {
-    case "meta": return `<h3>${T.d_site}</h3><dl class="kv"><dt>${T.d_title_len}</dt><dd class="num">${d.titleAvg}</dd><dt>${T.d_desc_len}</dt><dd class="num">${d.descAvg}</dd><dt>title</dt><dd class="num">${d.withTitle}/${d.total}</dd><dt>description</dt><dd class="num">${d.withDesc}/${d.total}</dd></dl>`;
+    case "meta": return `<h3>${T.d_site}</h3><dl class="kv"><dt>${T.d_title_len}</dt><dd class="num">${d.titleAvg}</dd><dt>${T.d_desc_len}</dt><dd class="num">${d.descAvg}</dd><dt>Title</dt><dd class="num">${d.withTitle}/${d.total}</dd><dt>Meta Description</dt><dd class="num">${d.withDesc}/${d.total}</dd></dl>`;
     case "content": return `<table class="mini"><thead><tr><th>${T.type}</th><th class="r">${T.d_count}</th><th class="r">${T.d_avg_words}</th></tr></thead><tbody>${Object.entries(d.byType || {}).map(([t, v]) => `<tr><td>${tname(t)}</td><td class="r num">${v.count}</td><td class="r num">${v.avg}</td></tr>`).join("")}</tbody></table>
       <h3>${T.d_shortest}</h3><table class="mini"><tbody>${(d.shortest || []).map((p) => `<tr><td><bdi class="url">${esc(short(p.url))}</bdi></td><td class="r num">${p.words}</td></tr>`).join("")}</tbody></table>`;
-    case "images": return `<dl class="kv"><dt>${T.d_total_images}</dt><dd class="num">${d.total}</dd><dt>alt</dt><dd class="num">${d.withAlt}/${d.total}</dd><dt>WebP / AVIF / SVG</dt><dd class="num">${d.modern}/${d.total}</dd></dl>`;
+    case "images": return `<dl class="kv"><dt>${T.d_total_images}</dt><dd class="num">${d.total}</dd><dt>Alt Text</dt><dd class="num">${d.withAlt}/${d.total}</dd><dt>WebP / AVIF / SVG</dt><dd class="num">${d.modern}/${d.total}</dd></dl>`;
     case "links": return `<dl class="kv"><dt>${T.d_avg_links}</dt><dd class="num">${d.avgInternal}</dd></dl><h3>${T.d_inbound}</h3><table class="mini"><tbody>${(d.top || []).map((p) => `<tr><td><bdi class="url">${esc(short(p.url))}</bdi></td><td class="r num">${p.count}</td></tr>`).join("")}</tbody></table>`;
     case "schema": return d.types?.length ? `<table class="mini"><thead><tr><th>${T.d_types}</th><th class="r">${T.d_pages_with}</th></tr></thead><tbody>${d.types.map((t) => `<tr><td><bdi>${esc(t.type)}</bdi></td><td class="r num">${t.pages}/${d.total}</td></tr>`).join("")}</tbody></table>` : "";
-    case "technical": return `<dl class="kv"><dt>${T.d_https}</dt><dd>${d.https ? T.yes : T.no}</dd><dt>${T.d_robots}</dt><dd>${d.robots ? T.found : T.missing}</dd><dt>${T.d_sitemap}</dt><dd class="num">${d.sitemaps?.length ? d.sitemapCount : T.missing}</dd><dt>noindex</dt><dd class="num">${d.noindex}</dd><dt>TTFB</dt><dd class="num">${d.avgTtfb} ms</dd>${Object.entries(d.statuses || {}).map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join("")}</dl>`;
+    case "technical": return `<dl class="kv"><dt>${T.d_https}</dt><dd>${d.https ? T.yes : T.no}</dd><dt>${T.d_robots}</dt><dd>${d.robots ? T.found : T.missing}</dd><dt>${T.d_sitemap}</dt><dd class="num">${d.sitemaps?.length ? d.sitemapCount : T.missing}</dd><dt>Noindex</dt><dd class="num">${d.noindex}</dd><dt>TTFB</dt><dd class="num">${d.avgTtfb} ms</dd>${Object.entries(d.statuses || {}).map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join("")}</dl>`;
     case "headings": return "";
     default: return "";
   }

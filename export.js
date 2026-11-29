@@ -29,7 +29,8 @@ export function exportJSON(r) {
 
 export function exportPDF() {
   // open every issue so the printed report is complete, then use the browser's "Save as PDF"
-  document.querySelectorAll(".issue .detail").forEach((d) => (d.hidden = false));
+  document.querySelectorAll(".idetail").forEach((d) => (d.hidden = false));
+  document.querySelectorAll(".reveal, .section").forEach((d) => d.classList.add("in"));
   document.querySelectorAll("details.passed").forEach((d) => (d.open = true));
   setTimeout(() => window.print(), 50);
 }

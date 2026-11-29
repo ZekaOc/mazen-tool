@@ -3,7 +3,7 @@ import { detectKeyword, overlap, normalize, slugText } from "./keywords.js";
 
 export const SECTIONS = ["meta", "headings", "content", "images", "keywords", "links", "schema", "technical", "speed", "mobile"];
 export const WEIGHTS = { meta: 12, headings: 8, content: 14, images: 8, keywords: 12, links: 10, schema: 8, technical: 14, speed: 7, mobile: 7 };
-const DEDUCT = { critical: 25, warning: 12, notice: 5 };
+const DEDUCT = { critical: 35, warning: 20, notice: 8 };
 const THIN = { product: 150, article: 600, page: 250, category: 150, home: 250 };
 
 const len = (s) => [...String(s || "")].length;
@@ -24,9 +24,12 @@ class Section {
     let d = 0;
     for (const i of this.issues) {
       const ratio = i.site ? 1 : Math.min(1, i.count / (i.total || 1));
-      d += DEDUCT[i.sev] * (0.35 + 0.65 * ratio) * (i.lh ? 0.5 : 1);
+      d += DEDUCT[i.sev] * (0.2 + 0.8 * ratio) * (i.lh ? 0.5 : 1);
     }
-    this.score = Math.max(0, Math.round(100 - d));
+    // diminishing curve: each extra problem still costs points, but the score never collapses to 0 from many small ones
+    this.score = Math.round(100 * Math.exp(-d / 75));
+    // a section with an unresolved critical problem can't look "good"
+    if (this.issues.some((i) => i.sev === "critical" && !i.lh)) this.score = Math.min(this.score, 69);
     const order = { critical: 0, warning: 1, notice: 2 };
     this.issues.sort((a, b) => order[a.sev] - order[b.sev] || b.count / b.total - a.count / a.total);
     return this;
@@ -247,7 +250,7 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     const homeP = okPages.find((p) => p.type === "home");
     if (homeP) s.site("schema_org_missing", "notice", !types(homeP).some((t) => /Organization|LocalBusiness|Store|WebSite/i.test(t)));
     const inner = P.filter((p) => p.type !== "home");
-    s.check("schema_breadcrumb_missing", "notice", inner.filter((p) => !types(p).some((t) => /BreadcrumbList/i.test(t))).map((p) => ref(p)), inner.length);
+    s.check("schema_breadcrumb_missing", "warning", inner.filter((p) => !types(p).some((t) => /BreadcrumbList/i.test(t))).map((p) => ref(p)), inner.length);
     const counts = {};
     for (const p of P) for (const t of new Set(types(p))) counts[t] = (counts[t] || 0) + 1;
     s.data = { types: Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([type, pages]) => ({ type, pages })), total: N };
