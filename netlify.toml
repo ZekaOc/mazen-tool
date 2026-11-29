@@ -1,0 +1,7 @@
+[build]
+  command = "node organize.mjs"
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
