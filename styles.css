@@ -566,3 +566,28 @@ details.passed ul { margin: 10px 0 0; padding-inline-start: 18px; color: var(--g
 .itable > tbody > tr.irow > td:first-child { width: 1%; white-space: nowrap; }
 @media (max-width: 1100px) { .sec-body { grid-template-columns: 1fr; } .sec-body > aside { order: -1; } }
 @media (max-width: 700px) { .ititle { min-width: 0; width: auto; } }
+
+/* keywords: cannibalization groups, search, filters, pager */
+.kw-block { margin-top: 36px; }
+.kw-block h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 20px; }
+.dupe-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.dupe { border: 1.5px solid var(--rule); border-inline-start: 4px solid var(--bad); border-radius: 14px; padding: 14px 16px; background: var(--paper); }
+.dupe-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dupe ul { max-height: 150px; overflow: auto; }
+.more-btn { margin-top: 12px; }
+.kw-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+.kw-search { flex: 1 1 260px; border: 1.5px solid var(--rule); border-radius: 999px; padding: 10px 18px; font-size: 14px; outline: none; background: var(--paper); transition: border-color .2s, box-shadow .2s; }
+.kw-search:focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--tint); }
+.kw-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip-btn { border: 1.5px solid var(--rule); background: var(--paper); border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .15s; }
+.chip-btn:hover { border-color: var(--brand); color: var(--brand); }
+.chip-btn.on { background: var(--deep); border-color: var(--deep); color: #fff; }
+.kw-table-wrap { margin-top: 0; overflow-x: auto; }
+.kw-table { min-width: 860px; }
+.kw-table thead th { background: var(--tint); color: var(--deep); font-weight: 600; }
+.kw-table tbody tr:hover td { background: #FBF9FF; }
+.kw-table .sev { margin-inline-start: 6px; font-size: 11px; padding: 2px 8px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; }
+.pager .btn-row { padding: 6px 16px; font-size: 16px; }
+.pager .btn-row:disabled { opacity: .35; cursor: default; background: var(--paper); color: var(--brand); }
+.pinfo { font-size: 14px; color: var(--graphite); direction: ltr; min-width: 110px; text-align: center; }

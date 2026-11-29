@@ -126,7 +126,10 @@ async function run(domain, limit) {
   try {
     const report = await analyze(domain, {
       limit, lang, signal: running.signal,
-      onProgress: (p) => mark(p.step, p.step === "pages" ? T.p_pages(p.done || 0, p.total || limit) : null),
+      onProgress: (p) => {
+        mark(p.step, p.step === "pages" ? T.p_pages(p.done || 0, p.total || limit) : null);
+        if (p.url) { const t = app.querySelector(".ticker"); if (t) { try { t.textContent = decodeURIComponent(p.url); } catch { t.textContent = p.url; } } }
+      },
     });
     report.id = `${report.domain}-${Date.now()}`;
     await saveReport(report);
@@ -136,7 +139,7 @@ async function run(domain, limit) {
     await renderHome();
     const err = app.querySelector(".form-error");
     app.querySelector("#domain").value = domain;
-    err.textContent = e.code === "unreachable" ? T.err_unreachable : e.code === "invalid_domain" ? T.err_invalid : `${T.err_generic} ${e.message}`;
+    err.textContent = e.code === "unreachable" ? `${T.err_unreachable} (${e.detail || "—"})` : e.code === "invalid_domain" ? T.err_invalid : `${T.err_generic} ${e.message}`;
     err.hidden = false;
   } finally { running = null; }
 }
@@ -213,6 +216,7 @@ async function renderReport(id) {
   app.querySelector('[data-act="csv"]').addEventListener("click", () => exportCSV(r, lang));
   app.querySelector('[data-act="json"]').addEventListener("click", () => exportJSON(r));
   app.querySelector('[data-act="rerun"]').addEventListener("click", () => run(r.origin, r.settings?.limit || 100));
+  initKwTable();
   animateReport(reduce);
 }
 
@@ -325,14 +329,64 @@ function sidePanel(s, r) {
 function keywordsExtra(s) {
   const d = s.data || {};
   const marks = ["title", "h1", "description", "slug", "intro", "alt"];
-  return `${d.dupes?.length ? `<div style="margin-top:36px"><h3 style="margin:0 0 12px;font-size:20px">${T.d_dupe_groups}</h3><div class="dupe-groups">${d.dupes.map((g) => `<div class="dupe"><b>${esc(g.keyword)}</b> <span class="pill num">${g.pages.length}</span><ul>${g.pages.map((u) => `<li><a class="url" href="${esc(u)}" target="_blank" rel="noopener"><bdi>${esc(short(u))}</bdi></a></li>`).join("")}</ul></div>`).join("")}</div></div>` : ""}
-  <div class="kw-table-wrap"><h3 style="margin:0 0 6px;font-size:20px">${T.d_kw_table}</h3>
-  <table class="kw-table"><thead><tr><th>${T.page}</th><th>${T.keyword}</th>${marks.map((m) => `<th class="c">${T["pl_" + m]}</th>`).join("")}<th>%</th></tr></thead>
-  <tbody>${(d.table || []).map((row) => `<tr>
+  const dupKeys = new Set((d.dupes || []).flatMap((g) => g.pages));
+  const dupes = d.dupes || [];
+  const dupeCard = (g, hidden) => `<div class="dupe"${hidden ? " data-more hidden" : ""}><div class="dupe-h"><b>${esc(g.keyword)}</b><span class="pill num">${g.pages.length}</span></div><ul>${g.pages.map((u) => `<li><a class="url" href="${esc(u)}" target="_blank" rel="noopener"><bdi>${esc(short(u))}</bdi></a></li>`).join("")}</ul></div>`;
+  const rows = (d.table || []).map((row) => {
+    const missing = row.placement ? marks.filter((m) => !row.placement[m]).length : 6;
+    const flags = [!row.keyword ? "none" : "", dupKeys.has(row.url) ? "dupe" : "", row.placement && !row.placement.title ? "notitle" : "", row.placement && !row.placement.h1 ? "noh1" : ""].filter(Boolean).join(" ");
+    return `<tr data-flags="${flags}" data-q="${esc((short(row.url) + " " + (row.keyword || "") + " " + (row.secondary || []).join(" ")).toLowerCase())}">
     <td><a class="url" href="${esc(row.url)}" target="_blank" rel="noopener"><bdi>${esc(short(row.url))}</bdi></a><div class="sec2">${T["t_" + row.type] || ""}</div></td>
-    <td>${row.keyword ? `<span class="kw">${esc(row.keyword)}</span>${row.secondary?.length ? `<div class="sec2">${row.secondary.map(esc).join("، ")}</div>` : ""}` : `<span class="muted">${T.none}</span>`}</td>
+    <td>${row.keyword ? `<span class="kw">${esc(row.keyword)}</span>${dupKeys.has(row.url) ? ` <span class="sev sev-critical">Cannibalization</span>` : ""}${row.secondary?.length ? `<div class="sec2">${row.secondary.map(esc).join("، ")}</div>` : ""}` : `<span class="sev sev-warning">No Keyword</span>`}</td>
     ${marks.map((m) => `<td class="c">${row.placement ? `<span class="mark ${row.placement[m] ? "on" : ""}" title="${row.placement[m] ? T.yes : T.no}"></span>` : ""}</td>`).join("")}
-    <td class="num">${row.density ?? ""}</td></tr>`).join("")}</tbody></table></div>`;
+    <td class="num">${row.density ?? ""}</td><td class="num c">${row.keyword ? `${6 - missing}/6` : "—"}</td></tr>`;
+  }).join("");
+  const filters = [["all", T.kw_all], ["none", "No Keyword"], ["dupe", "Cannibalization"], ["notitle", "Not in Title"], ["noh1", "Not in H1"]];
+  return `${dupes.length ? `<div class="kw-block"><h3>${T.d_dupe_groups} <span class="pill num">${dupes.length}</span></h3>
+    <div class="dupe-groups">${dupes.map((g, i) => dupeCard(g, i >= 6)).join("")}</div>
+    ${dupes.length > 6 ? `<button class="btn ghost small more-btn" data-more-btn>${T.show_more(dupes.length - 6)}</button>` : ""}</div>` : ""}
+  <div class="kw-block" data-kw>
+    <h3>${T.d_kw_table} <span class="pill num">${(d.table || []).length}</span></h3>
+    <div class="kw-tools">
+      <input type="search" class="kw-search" placeholder="${T.kw_search}" aria-label="${T.kw_search}">
+      <div class="kw-filters" role="group">${filters.map(([k, l], i) => `<button class="chip-btn${i ? "" : " on"}" data-filter="${k}">${l}</button>`).join("")}</div>
+    </div>
+    <div class="table-wrap kw-table-wrap"><table class="kw-table"><thead><tr><th>${T.page}</th><th>${T.keyword}</th>${marks.map((m) => `<th class="c">${T["pl_" + m]}</th>`).join("")}<th><bdi>Density %</bdi></th><th class="c">Score</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    <div class="pager"><button class="btn-row" data-page="-1">‹</button><span class="pinfo num"></span><button class="btn-row" data-page="1">›</button></div>
+  </div>`;
+}
+
+// keywords table: search + filter chips + 25 rows per page
+function initKwTable() {
+  const box = app.querySelector("[data-kw]");
+  if (box) {
+    const rows = [...box.querySelectorAll("tbody tr")];
+    const per = 25;
+    let page = 0, filter = "all", q = "";
+    const info = box.querySelector(".pinfo"), prev = box.querySelector('[data-page="-1"]'), next = box.querySelector('[data-page="1"]');
+    const draw = () => {
+      const match = rows.filter((r) => (filter === "all" || r.dataset.flags.split(" ").includes(filter)) && (!q || r.dataset.q.includes(q)));
+      const pages = Math.max(1, Math.ceil(match.length / per));
+      page = Math.min(page, pages - 1);
+      const show = new Set(match.slice(page * per, page * per + per));
+      rows.forEach((r) => (r.hidden = !show.has(r)));
+      info.textContent = match.length ? `${page * per + 1}–${Math.min(match.length, page * per + per)} / ${match.length}` : T.kw_empty;
+      prev.disabled = page === 0; next.disabled = page >= pages - 1;
+    };
+    box.querySelector(".kw-search").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); page = 0; draw(); });
+    box.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => {
+      box.querySelectorAll("[data-filter]").forEach((x) => x.classList.toggle("on", x === b));
+      filter = b.dataset.filter; page = 0; draw();
+    }));
+    prev.addEventListener("click", () => { page--; draw(); box.scrollIntoView({ block: "start", behavior: "smooth" }); });
+    next.addEventListener("click", () => { page++; draw(); box.scrollIntoView({ block: "start", behavior: "smooth" }); });
+    draw();
+  }
+  app.querySelectorAll("[data-more-btn]").forEach((b) => b.addEventListener("click", () => {
+    b.parentElement.querySelectorAll("[data-more]").forEach((e) => (e.hidden = false));
+    b.remove();
+  }));
 }
 
 function mobileShots(s) {

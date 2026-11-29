@@ -70,7 +70,7 @@ export async function analyze(domain, { limit = 50, lang = "ar", onProgress = ()
         }).catch((e) => { if (e.name === "AbortError") return reject(e); pages.push({ url, status: 0, error: e.message }); })
           .finally(() => {
             inFlight--; done++;
-            onProgress({ step: "pages", done: pages.length, total: Math.min(limit, pages.length + inFlight + queue.length) });
+            onProgress({ step: "pages", done: pages.length, total: Math.min(limit, pages.length + inFlight + queue.length), url });
             next();
           });
       }

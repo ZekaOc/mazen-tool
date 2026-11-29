@@ -2,12 +2,23 @@
 import { extractPage } from "./extract.js";
 
 /** Fetch any URL through the proxy. Returns { status, final, chain, ttfb, ms, ctype, robots, text, error }. */
-export async function proxy(url, { max = 3_000_000, accept, signal, bodyless = false } = {}) {
+export async function proxy(url, { max = 3_000_000, accept, signal, bodyless = false, timeout = 30000 } = {}) {
   const q = new URLSearchParams({ url });
   if (accept) q.set("accept", accept);
+  // never wait forever on one slow site: give up on this URL after `timeout`, but still honour Cancel
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener("abort", onAbort);
+  try { return await proxyInner(url, q, max, bodyless, ctrl.signal, signal); }
+  catch (e) { if (signal?.aborted) throw e; return { status: 0, error: "timeout", final: url, chain: [], text: "" }; }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); }
+}
+
+async function proxyInner(url, q, max, bodyless, signal, outer) {
   let r;
   try { r = await fetch(`/api/fetch?${q}`, { signal }); }
-  catch (e) { if (signal?.aborted) throw e; return { status: 0, error: e.message, final: url, chain: [], text: "" }; }
+  catch (e) { if (outer?.aborted) throw e; return { status: 0, error: signal.aborted ? "timeout" : e.message, final: url, chain: [], text: "" }; }
   let m;
   try { m = JSON.parse(decodeURIComponent(r.headers.get("x-mt") || "")); }
   catch { try { await r.body?.cancel(); } catch {} return { status: 0, error: `proxy ${r.status}`, final: url, chain: [], text: "" }; }
@@ -23,7 +34,7 @@ export async function proxy(url, { max = 3_000_000, accept, signal, bodyless = f
       if (size <= max) chunks.push(value);
       else { try { await reader.cancel(); } catch {} break; }
     }
-  } catch (e) { if (signal?.aborted) throw e; }
+  } catch (e) { if (outer?.aborted) throw e; }
   const buf = new Uint8Array(Math.min(size, max));
   let off = 0;
   for (const c of chunks) { buf.set(c.subarray(0, buf.length - off), off); off += c.length; if (off >= buf.length) break; }
@@ -58,7 +69,7 @@ export async function discoverSite(domain, signal) {
     const viaHttp = await proxy(`http://${start.host}/`, { signal, max: 200_000 });
     if (viaHttp.status && viaHttp.status < 400) home = viaHttp;
   }
-  if (!home.status || home.status >= 400) throw Object.assign(new Error("unreachable"), { code: "unreachable" });
+  if (!home.status || home.status >= 400) throw Object.assign(new Error("unreachable"), { code: "unreachable", detail: home.status ? `HTTP ${home.status}` : (home.error || "no response") });
   const finalUrl = new URL(home.final);
   const finalOrigin = finalUrl.origin, host = finalUrl.hostname;
   const bare = host.replace(/^www\./, "");
@@ -76,11 +87,11 @@ export async function discoverSite(domain, signal) {
   for (const p of ["/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml", "/sitemap-index.xml"]) candidates.add(finalOrigin + p);
   const sitemaps = [], urls = new Set(), visited = new Set();
   const queue = [...candidates];
-  const deadline = Date.now() + 40000;
+  const deadline = Date.now() + 35000;
   while (queue.length && visited.size < 30 && urls.size < 5000 && Date.now() < deadline) {
     const batch = queue.splice(0, 5).filter((u) => !visited.has(u));
     batch.forEach((u) => visited.add(u));
-    const results = await Promise.all(batch.map((u) => proxy(u, { signal, max: 10_000_000, accept: "application/xml,text/xml,*/*" })));
+    const results = await Promise.all(batch.map((u) => proxy(u, { signal, max: 10_000_000, accept: "application/xml,text/xml,*/*", timeout: 20000 })));
     results.forEach((r, i) => {
       if (r.status !== 200 || !/<(urlset|sitemapindex)/i.test(r.text.slice(0, 3000))) return;
       const isIndex = /<sitemapindex/i.test(r.text.slice(0, 3000));
@@ -136,7 +147,7 @@ function parseRobots(txt) {
 
 // ---------------- one page ----------------
 export async function getPage(url, signal) {
-  const r = await proxy(url, { signal });
+  const r = await proxy(url, { signal, timeout: 35000 });
   const out = { url, finalUrl: r.final, status: r.status, error: r.error || null, chain: r.chain || [], ttfb: r.ttfb ?? null, ms: r.ms ?? null, contentType: r.ctype || null };
   if (r.text && /html/i.test(r.ctype || "html")) {
     try { Object.assign(out, extractPage(r.text, r.final || url, { robots: r.robots, ctype: r.ctype })); }
@@ -152,7 +163,7 @@ export async function checkLinks(urls, signal) {
   const worker = async () => {
     while (queue.length) {
       const u = queue.shift();
-      const r = await proxy(u, { signal, bodyless: true });
+      const r = await proxy(u, { signal, bodyless: true, timeout: 15000 });
       out[u] = { status: r.status, final: r.final, hops: (r.chain || []).length, error: r.error || null };
     }
   };
