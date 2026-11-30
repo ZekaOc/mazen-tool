@@ -154,8 +154,8 @@ async function run(domain, limit) {
 }
 
 // ================= REPORT =================
-const statusOf = (sc) => sc == null ? "na" : sc >= 90 ? "good" : sc >= 50 ? "mid" : "bad";
-const statusLabel = (sc) => ({ good: T.status_good, mid: T.status_mid, bad: T.status_bad, na: T.not_measured })[statusOf(sc)];
+const statusOf = (sc) => sc == null ? "na" : sc >= 90 ? "great" : sc >= 70 ? "good" : sc > 30 ? "mid" : "bad";
+const statusLabel = (sc) => ({ great: T.status_great, good: T.status_good, mid: T.status_mid, bad: T.status_bad, na: T.not_measured })[statusOf(sc)];
 const countUp = (n) => `<b class="num" data-count="${n}">${n}</b>`;
 const sevBadge = (sev) => `<span class="sev sev-${sev}">${T["sev_" + sev]}</span>`;
 

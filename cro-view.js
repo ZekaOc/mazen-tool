@@ -3,7 +3,7 @@ import { auditSite, CRO_TEXT, CRO_CATS, CRO_IDS } from "./cro.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const short = (u) => { try { const x = new URL(u); return decodeURIComponent(x.hostname.replace(/^www\./, "") + x.pathname).replace(/\/$/, ""); } catch { return u; } };
-const st = (s) => (s == null ? "na" : s >= 80 ? "good" : s >= 50 ? "mid" : "bad");
+const st = (s) => (s == null ? "na" : s >= 90 ? "great" : s >= 70 ? "good" : s > 30 ? "mid" : "bad");
 const check = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>`;
 
 const U = {

@@ -407,12 +407,14 @@ details.passed ul { margin: 10px 0 0; padding-inline-start: 18px; color: var(--g
 
 /* ================= report v2: cards, tabs, tables, motion ================= */
 :root {
-  --good: #12A150; --good-bg: #E7F7EE;
-  --mid: #C98200; --mid-bg: #FFF4DB;
+  --great: #007A3D; --great-bg: #D4F5E2;
+  --good: #22B35E; --good-bg: #E7F7EE;
+  --mid: #E0A800; --mid-bg: #FFF6D6;
   --bad: #E0393E; --bad-bg: #FDECEC;
   --notice: #5B6B8C; --notice-bg: #EEF1F6;
   --radius: 18px;
 }
+.st-great { --st: var(--great); --st-bg: var(--great-bg); }
 .st-good { --st: var(--good); --st-bg: var(--good-bg); }
 .st-mid { --st: var(--mid); --st-bg: var(--mid-bg); }
 .st-bad { --st: var(--bad); --st-bg: var(--bad-bg); }
