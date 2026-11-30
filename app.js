@@ -1,7 +1,7 @@
 import { STR, ISSUES, PASS } from "./i18n.js";
 import { analyze } from "./engine.js";
 import { saveReport, getReport } from "./store.js";
-import { exportCSV, exportJSON, exportPDF } from "./export.js";
+import { exportCSV, exportJSON, exportPDF, buildPlan, exportPlanCSV } from "./export.js";
 import { mountLens } from "./lens.js";
 import { LOGO } from "./logo.js";
 import { renderInsights } from "./insights-view.js";
@@ -164,6 +164,7 @@ async function renderReport(id) {
   if (!r) { location.hash = "#/"; return; }
   document.title = `${r.domain} · ${r.overall}/100 · ${T.brand}`;
   const sevCount = (s, sev) => s.issues.filter((i) => i.sev === sev).length;
+  const plan = buildPlan(r);
   app.innerHTML = `${nav("report")}
   <main>
     <div class="wrap print-head">${T.brand} · ${T.print_title}</div>
@@ -200,9 +201,10 @@ async function renderReport(id) {
         </a>`).join("")}</div>
     </section>
 
-    <nav class="sec-tabs" aria-label="sections"><div class="wrap">${r.sections.map((s) => `<a href="#sec-${s.id}" data-jump="${s.id}" class="st-${statusOf(s.score)}"><i></i>${T.sec[s.id][0]}<b class="num">${s.score ?? "—"}</b></a>`).join("")}</div></nav>
+    <nav class="sec-tabs" aria-label="sections"><div class="wrap">${r.sections.map((s) => `<a href="#sec-${s.id}" data-jump="${s.id}" class="st-${statusOf(s.score)}"><i></i>${T.sec[s.id][0]}<b class="num">${s.score ?? "—"}</b></a>`).join("")}<a href="#sec-plan" data-jump="plan" class="tab-plan"><i></i>${T.plan.title}</a></div></nav>
 
     ${r.sections.map((s) => sectionHTML(s, r)).join("")}
+    ${planHTML(r, plan)}
   </main>${footer()}`;
 
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -224,6 +226,14 @@ async function renderReport(id) {
   app.querySelector('[data-act="pdf"]').addEventListener("click", () => exportPDF());
   app.querySelector('[data-act="csv"]').addEventListener("click", () => exportCSV(r, lang));
   app.querySelector('[data-act="json"]').addEventListener("click", () => exportJSON(r));
+  app.querySelectorAll("[data-sx]").forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.sec;
+    if (b.dataset.sx === "pdf") exportPDF(id); else if (b.dataset.sx === "csv") exportCSV(r, lang, id); else exportJSON(r, id);
+  }));
+  app.querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.plan === "pdf") exportPDF("plan"); else if (b.dataset.plan === "csv") exportPlanCSV(r, lang, plan, T.plan);
+    else exportJSON({ ...r, sections: [{ id: "plan", phases: plan.phases.map((ph, i) => ({ phase: T.plan.phases[i][0], tasks: ph.map((it) => ({ section: it.sec, issue: it.issue.id, severity: it.issue.sev, affected: it.issue.count, impact: +it.gain.toFixed(1), effort: T.plan.efforts[it.effort], owner: T.plan.owners[it.owner] })) })) }] }, "plan");
+  }));
   app.querySelector('[data-act="rerun"]').addEventListener("click", () => run(r.origin, r.settings?.limit || 100));
   initKwTable();
   animateReport(reduce);
@@ -295,6 +305,35 @@ function passedList(s) {
     <ul class="passed-grid">${s.passed.map((id) => `<li>${icon.check}<span dir="${T.dir}">${esc(PASS[id]?.[lang] || ISSUES[id]?.[lang]?.[0] || id)}</span></li>`).join("")}</ul></div>`;
 }
 
+function planHTML(r, plan) {
+  const P = T.plan;
+  let n = 0;
+  const phase = (items, pi) => `<div class="plan-phase ph-${pi}">
+    <div class="plan-ph-h"><b>${P.phases[pi][0]}</b><span class="pill num">${items.length}</span><p>${P.phases[pi][1]}</p></div>
+    ${items.length ? `<div class="table-wrap"><table class="itable plan-t"><thead><tr><th>#</th><th>${T.th_issue}</th><th>${P.section}</th><th>${P.pages}</th><th>${P.effort}</th><th>${P.owner}</th><th>${P.impact}</th></tr></thead><tbody>
+    ${items.map((it) => { const i = it.issue; const [title, fix] = issueText(i); return `<tr>
+      <td class="num pn">${++n}</td>
+      <td class="ititle" dir="${i.lh ? "auto" : T.dir}">${sevBadge(i.sev)} ${esc(title)}${fix ? `<div class="muted small plan-fix">${esc(fix)}</div>` : ""}</td>
+      <td><a href="#sec-${it.sec}" data-jump="${it.sec}" class="plan-sec">${T.sec[it.sec][0]}</a></td>
+      <td class="num">${i.site ? "—" : `<bdi>${i.count}/${i.total}</bdi>`}</td>
+      <td><span class="eff eff-${it.effort}">${P.efforts[it.effort]}</span></td>
+      <td><span class="own">${P.owners[it.owner]}</span></td>
+      <td class="num gain"><bdi dir="ltr">${it.gain < 0.1 ? "<0.1" : "+" + it.gain.toFixed(1)}</bdi></td></tr>`; }).join("")}
+    </tbody></table></div>` : `<p class="muted">${P.empty}</p>`}</div>`;
+  return `<section class="section wrap plan" id="sec-plan" aria-labelledby="h-plan">
+    <div class="sec-head"><div><h2 id="h-plan">${P.title}</h2><p>${P.desc}</p></div>
+      <div class="plan-target"><span class="num">${r.overall}</span><span class="arr">${T.dir === "rtl" ? "←" : "→"}</span><b class="num">${plan.target}</b></div></div>
+    <p class="plan-intro">${P.intro(plan.total, r.overall, plan.target, plan.quickGain)}</p>
+    ${plan.phases.map(phase).join("")}
+    <p class="muted small">${P.impactHint}</p>
+    <div class="sec-export no-print"><span>${T.sec_export}</span>
+      <button class="btn ghost small" data-plan="pdf">PDF</button>
+      <button class="btn ghost small" data-plan="csv">CSV</button>
+      <button class="btn ghost small" data-plan="json">JSON</button>
+    </div>
+  </section>`;
+}
+
 function sectionHTML(s, r) {
   const [name, desc] = T.sec[s.id];
   const na = s.score == null;
@@ -314,6 +353,11 @@ function sectionHTML(s, r) {
       ${!wide && side ? `<aside class="panel">${side}</aside>` : ""}
     </div>
     ${s.id === "keywords" ? keywordsExtra(s) : ""}
+    <div class="sec-export no-print"><span>${T.sec_export}</span>
+      <button class="btn ghost small" data-sx="pdf" data-sec="${s.id}">PDF</button>
+      <button class="btn ghost small" data-sx="csv" data-sec="${s.id}">CSV</button>
+      <button class="btn ghost small" data-sx="json" data-sec="${s.id}">JSON</button>
+    </div>
   </section>`;
 }
 
