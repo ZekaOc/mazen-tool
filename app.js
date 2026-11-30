@@ -442,34 +442,60 @@ function initKwTable() {
   }));
 }
 
+// Google thresholds: [good up to, poor above]
+const MET = {
+  lcp: ["LCP", "Largest Contentful Paint", 2500, 4000], fcp: ["FCP", "First Contentful Paint", 1800, 3000],
+  tbt: ["TBT", "Total Blocking Time", 200, 600], cls: ["CLS", "Cumulative Layout Shift", 0.1, 0.25],
+  si: ["Speed Index", "Speed Index", 3400, 5800], inp: ["INP", "Interaction to Next Paint", 200, 500], ttfb: ["TTFB", "Time to First Byte", 800, 1800],
+};
+const fmtMet = (k, v) => v == null ? "—" : k === "cls" ? (+v).toFixed(3).replace(/0+$/, "").replace(/\.$/, ".0") : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`;
+const metSt = (k, v) => v == null ? "na" : v <= MET[k][2] ? "good" : v <= MET[k][3] ? "mid" : "bad";
+const metLabel = (st) => ({ good: T.status_good, mid: T.status_mid, bad: T.status_bad, na: "—" })[st];
+const metCell = (k, v) => { const st = metSt(k, v); return `<td class="mc st-${st}"><bdi dir="ltr" class="num">${fmtMet(k, v)}</bdi><span class="mdot">${metLabel(st)}</span></td>`; };
+const target = (k) => `<bdi dir="ltr">≤ ${fmtMet(k, MET[k][2])}</bdi>`;
+const scoreCell = (v) => `<td class="mc st-${statusOf(v)}"><b class="num">${v ?? "—"}</b></td>`;
+
+function metricsTable(cols) {
+  // cols: [{label, psi}]
+  const keys = ["lcp", "fcp", "tbt", "cls", "si"].filter((k) => cols.some((c) => c.psi?.metrics?.[k]));
+  return `<div class="table-wrap"><table class="itable mtable">
+    <thead><tr><th>Metric</th>${cols.map((c) => `<th>${c.label}</th>`).join("")}<th>${T.m_target}</th></tr></thead>
+    <tbody>
+      <tr class="mrow-score"><td><b>Performance</b></td>${cols.map((c) => scoreCell(c.psi?.scores?.performance)).join("")}<td><bdi dir="ltr">≥ 90</bdi></td></tr>
+      ${keys.map((k) => `<tr><td><b>${MET[k][0]}</b><div class="muted small">${MET[k][1]}</div></td>${cols.map((c) => metCell(k, c.psi?.metrics?.[k]?.value)).join("")}<td>${target(k)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
 function mobileShots(s) {
   const p = s.data?.psi;
   if (!p?.screenshot) return `<p class="muted" style="margin-bottom:24px">${T.d_no_shot}</p>`;
   const sc = p.scores || {};
-  return `<div class="sec-body" style="margin-bottom:40px">
+  return `<div class="mob-wrap">
     <div class="phones">
       <figure class="phone" style="margin:0"><div class="frame"><div class="screen"><img src="${p.screenshot}" alt="${T.d_mobile_shot}"></div></div><figcaption>${T.d_mobile_shot}</figcaption></figure>
       ${p.fullPage?.data ? `<figure class="phone full" style="margin:0"><div class="frame"><div class="screen" tabindex="0" aria-label="${T.d_mobile_full}"><img src="${p.fullPage.data}" alt="${T.d_mobile_full}"></div></div><figcaption>${T.d_mobile_full}<small>${T.d_scroll_full}</small></figcaption></figure>` : ""}
     </div>
-    <aside class="panel"><h3>${T.d_scores} · ${T.d_mobile}</h3>
-      <div class="lh-scores">${["performance", "accessibility", "bestPractices", "seo"].map((k) => `<div><b class="num">${sc[k] ?? "—"}</b><span>${T["sc_" + k]}</span></div>`).join("")}</div>
-      ${metricsGrid(p)}
-    </aside>
+    <div class="mob-tables">
+      <h3>${T.d_scores} · ${T.d_mobile}</h3>
+      <div class="table-wrap"><table class="itable mtable"><thead><tr><th>Category</th><th>Score</th></tr></thead><tbody>
+        ${["performance", "accessibility", "bestPractices", "seo"].map((k) => `<tr><td><b>${T["sc_" + k]}</b></td>${scoreCell(sc[k])}</tr>`).join("")}
+      </tbody></table></div>
+      ${metricsTable([{ label: T.d_mobile, psi: p }])}
+    </div>
   </div>`;
-}
-
-function metricsGrid(p) {
-  const m = p.metrics || {};
-  return `<div class="metrics">${[["lcp", "LCP"], ["cls", "CLS"], ["tbt", "TBT"], ["fcp", "FCP"], ["si", "Speed Index"]].filter(([k]) => m[k]).map(([k, l]) => `<div class="metric"><div class="k">${l}</div><div class="v num">${esc(m[k].display || "—")}${m[k].score != null && m[k].score < 0.5 ? " <small>✗</small>" : ""}</div></div>`).join("")}</div>`;
 }
 
 function speedPanel(s) {
   const { mobile, desktop } = s.data || {};
-  const col = (p, label) => !p?.scores ? `<div><h3>${label}</h3><p class="muted">${T.not_measured}</p></div>` : `<div><h3>${label} · <span class="num">${p.scores.performance}</span>/100</h3>${metricsGrid(p)}</div>`;
   const f = mobile?.field;
-  const field = f && (f.lcp || f.inp || f.cls) ? `<div class="metrics" style="margin-top:8px">${[["lcp", "LCP", (v) => (v / 1000).toFixed(1) + " s"], ["inp", "INP", (v) => v + " ms"], ["cls", "CLS", (v) => (v / 100).toFixed(2)], ["ttfb", "TTFB", (v) => (v / 1000).toFixed(1) + " s"]].filter(([k]) => f[k]).map(([k, l, fmt]) => `<div class="metric"><div class="k">${l}</div><div class="v num">${fmt(f[k].p75)} <small>${f[k].cat === "FAST" ? "✓" : f[k].cat === "SLOW" ? "✗" : "~"}</small></div></div>`).join("")}</div>` : `<p class="muted">${T.d_field_none}</p>`;
-  return `<div class="speed-cols">${col(mobile, T.d_mobile)}${col(desktop, T.d_desktop)}</div>
-    <div style="margin-bottom:36px"><h3 style="margin:0 0 6px;font-size:17px">${T.d_field}</h3>${field}</div>`;
+  const fk = ["lcp", "inp", "cls", "ttfb"].filter((k) => f?.[k]);
+  const fv = (k) => (k === "cls" ? f[k].p75 / 100 : f[k].p75);
+  const field = fk.length ? `<div class="table-wrap"><table class="itable mtable">
+      <thead><tr><th>Metric</th><th>${T.m_p75}</th><th>${T.m_target}</th></tr></thead>
+      <tbody>${fk.map((k) => `<tr><td><b>${MET[k][0]}</b><div class="muted small">${MET[k][1]}</div></td>${metCell(k, fv(k))}<td>${target(k)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="muted">${T.d_field_none}</p>`;
+  return `<div style="margin-bottom:28px"><h3 class="mt-h">Lab Data · Lighthouse</h3>${metricsTable([{ label: T.d_mobile, psi: mobile }, { label: T.d_desktop, psi: desktop }])}</div>
+    <div style="margin-bottom:36px"><h3 class="mt-h">${T.d_field}</h3>${field}</div>`;
 }
 
 // ================= ROUTER =================

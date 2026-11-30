@@ -53,7 +53,7 @@ export const STR = {
     sev_warning: "Warning",
     sev_notice: "Notice",
     export: "تصدير",
-    export_pdf: "تقرير PDF", sec_export: "تحميل هذا القسم",
+    export_pdf: "تقرير PDF", sec_export: "تحميل هذا القسم", m_target: "Good Target", m_p75: "القيمة (75% من الزوار)",
     plan: {
       title: "Action Plan", desc: "خطة العمل مرتبة حسب الأولوية: ابدأ من الأعلى",
       intro: (n, now, target, quick) => `${n} مهمة لتحسين الموقع. السكور الحالي ${now}، وبعد تنفيذ الخطة كاملة يمكن أن يصل إلى ${target}. المرحلتان الأولى والثانية وحدهما تضيفان حوالي ${quick} نقطة.`,
@@ -174,7 +174,7 @@ export const STR = {
     sev_warning: "Warning",
     sev_notice: "Notice",
     export: "Export",
-    export_pdf: "PDF report", sec_export: "Download this section",
+    export_pdf: "PDF report", sec_export: "Download this section", m_target: "Good Target", m_p75: "Value (75th percentile)",
     plan: {
       title: "Action Plan", desc: "Your fixes in priority order: start from the top",
       intro: (n, now, target, quick) => `${n} tasks to improve the site. The current score is ${now}; completing the plan can take it to ${target}. Phases 1 and 2 alone add about ${quick} points.`,
