@@ -7,7 +7,7 @@ const DEDUCT = { critical: 35, warning: 20, notice: 8 };
 const THIN = { product: 150, article: 600, page: 250, category: 150, home: 250 };
 
 export const len = (s) => [...String(s || "")].length;
-export const strip = (u) => { try { const x = new URL(u); x.hash = ""; return (x.origin + x.pathname).replace(/\/$/, "") + x.search; } catch { return u; } };
+export const strip = (u) => { try { const x = new URL(u); x.hash = ""; for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|msclkid|ref$|srsltid|_ga|mc_)/i.test(k)) x.searchParams.delete(k); x.searchParams.sort(); const path = x.pathname.replace(/%[0-9a-f]{2}/gi, (m) => m.toUpperCase()).replace(/\/index\.(html?|php)$/i, "/").replace(/\/+$/, ""); return x.hostname.toLowerCase().replace(/^www\./, "") + path + (x.search ? x.search : ""); } catch { return u; } };
 
 export class Section {
   constructor(id) { this.id = id; this.issues = []; this.passed = []; this.data = {}; this.score = null; }

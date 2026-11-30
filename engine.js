@@ -3,7 +3,7 @@ import { buildReport } from "./checks.js";
 import { discoverSite, getPage, checkLinks, runPsi } from "./remote.js";
 
 const SKIP_EXT = /\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|rar|mp4|mp3|webm|css|js|json|xml|txt|docx?|xlsx?|pptx?)(\?|$)/i;
-const strip = (u) => { try { const x = new URL(u); x.hash = ""; return (x.origin + x.pathname).replace(/\/$/, "") + x.search; } catch { return u; } };
+const strip = (u) => { try { const x = new URL(u); x.hash = ""; for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|msclkid|ref$|srsltid|_ga|mc_)/i.test(k)) x.searchParams.delete(k); x.searchParams.sort(); const path = x.pathname.replace(/%[0-9a-f]{2}/gi, (m) => m.toUpperCase()).replace(/\/index\.(html?|php)$/i, "/").replace(/\/+$/, ""); return x.hostname.toLowerCase().replace(/^www\./, "") + path + (x.search ? x.search : ""); } catch { return u; } };
 
 function disallowed(url, rules) {
   if (!rules?.length) return false;
