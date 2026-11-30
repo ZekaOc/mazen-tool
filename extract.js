@@ -129,6 +129,10 @@ export function extractPage(html, pageUrl, headers = {}) {
     }
   }
 
+  // local business signals: a phone link, a Saudi/Gulf phone number or an address/map embed
+  const localSignals = $$('a[href^="tel:"], a[href*="maps.google"], a[href*="goo.gl/maps"], iframe[src*="google.com/maps"], address').length > 0 ||
+    /(\+?966|00966)\s?5\d{8}|\b05\d{8}\b|\b9200\d{5}\b/.test(textOf(doc.body || doc.documentElement));
+
   // ---------- headings ----------
   const headings = $$("h1,h2,h3,h4,h5,h6").slice(0, 120).map((e) => ({ l: Number(e.tagName[1]), t: textOf(e).slice(0, 200) }));
 
@@ -175,6 +179,7 @@ export function extractPage(html, pageUrl, headers = {}) {
     paragraphs: paragraphs.length,
     textRatio: html.length ? Math.round((fullText.length / html.length) * 100) : 0,
     htmlBytes: html.length,
+    localSignals,
     type,
   };
 }

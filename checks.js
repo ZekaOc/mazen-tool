@@ -6,10 +6,10 @@ export const WEIGHTS = { meta: 12, headings: 8, content: 14, images: 8, keywords
 const DEDUCT = { critical: 35, warning: 20, notice: 8 };
 const THIN = { product: 150, article: 600, page: 250, category: 150, home: 250 };
 
-const len = (s) => [...String(s || "")].length;
-const strip = (u) => { try { const x = new URL(u); x.hash = ""; return (x.origin + x.pathname).replace(/\/$/, "") + x.search; } catch { return u; } };
+export const len = (s) => [...String(s || "")].length;
+export const strip = (u) => { try { const x = new URL(u); x.hash = ""; return (x.origin + x.pathname).replace(/\/$/, "") + x.search; } catch { return u; } };
 
-class Section {
+export class Section {
   constructor(id) { this.id = id; this.issues = []; this.passed = []; this.data = {}; this.score = null; }
   /** pages: array of {url, note?}; total: denominator for the ratio */
   check(id, sev, pages, total, extra = {}) {
@@ -36,7 +36,7 @@ class Section {
   }
 }
 
-const groupDupes = (pages, keyFn) => {
+export const groupDupes = (pages, keyFn) => {
   const m = new Map();
   for (const p of pages) {
     const k = keyFn(p);
@@ -242,18 +242,21 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     };
     s.check("schema_product_incomplete", "warning", withProd.filter((p) => prodMiss(p).length).map((p) => ref(p, prodMiss(p).join(", "))), withProd.length);
     s.check("schema_product_no_rating", "notice", withProd.filter((p) => !itemsOf(p, /^Product$/i).some((i) => i.keys.includes("aggregateRating"))).map((p) => ref(p)), withProd.length);
-    const arts = P.filter((p) => p.type === "article");
-    const artRe = /Article|BlogPosting|NewsArticle/i;
-    s.check("schema_article_missing", "warning", arts.filter((p) => !itemsOf(p, artRe).length).map((p) => ref(p)), arts.length);
-    const withArt = arts.filter((p) => itemsOf(p, artRe).length);
-    s.check("schema_article_incomplete", "warning", withArt.map((p) => { const k = itemsOf(p, artRe)[0].keys; return { p, miss: ["headline", "author", "datePublished", "image"].filter((x) => !k.includes(x)) }; }).filter((x) => x.miss.length).map((x) => ref(x.p, x.miss.join(", "))), withArt.length);
     const homeP = okPages.find((p) => p.type === "home");
-    if (homeP) s.site("schema_org_missing", "notice", !types(homeP).some((t) => /Organization|LocalBusiness|Store|WebSite/i.test(t)));
+    if (homeP) {
+      s.site("schema_org_missing", "warning", !types(homeP).some((t) => /Organization|LocalBusiness|Store/i.test(t)));
+      s.site("schema_website_missing", "notice", !types(homeP).some((t) => /^WebSite$/i.test(t)));
+      // Local SEO: a business that shows a phone number or address should describe itself with LocalBusiness
+      const local = okPages.some((p) => p.localSignals);
+      if (local) s.site("schema_local_missing", "warning", !P.some((p) => types(p).some((t) => /LocalBusiness|Store|Restaurant|Dentist|Clinic|AutoRepair|HomeAndConstructionBusiness|ProfessionalService/i.test(t))));
+    }
     const inner = P.filter((p) => p.type !== "home");
     s.check("schema_breadcrumb_missing", "warning", inner.filter((p) => !types(p).some((t) => /BreadcrumbList/i.test(t))).map((p) => ref(p)), inner.length);
-    const counts = {};
-    for (const p of P) for (const t of new Set(types(p))) counts[t] = (counts[t] || 0) + 1;
-    s.data = { types: Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([type, pages]) => ({ type, pages })), total: N };
+    // only the schema types that matter for this audit; everything else is grouped as "Other"
+    const MAIN = [["BreadcrumbList", /BreadcrumbList/i], ["Organization", /Organization|Corporation/i], ["WebSite", /^WebSite$/i], ["Product", /^Product$/i], ["FAQPage", /FAQPage/i], ["LocalBusiness", /LocalBusiness|Store|Restaurant|Clinic|ProfessionalService|HomeAndConstructionBusiness/i]];
+    const counts = Object.fromEntries(MAIN.map(([n]) => [n, 0]));
+    for (const p of P) { const ts = types(p); for (const [n, re] of MAIN) if (ts.some((t) => re.test(t))) counts[n]++; }
+    s.data = { types: Object.entries(counts).map(([type, pages]) => ({ type, pages })), total: N };
     s.compute();
   }
 

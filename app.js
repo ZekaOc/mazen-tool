@@ -4,6 +4,8 @@ import { saveReport, getReport } from "./store.js";
 import { exportCSV, exportJSON, exportPDF } from "./export.js";
 import { mountLens } from "./lens.js";
 import { LOGO } from "./logo.js";
+import { renderInsights } from "./insights-view.js";
+import { renderCro } from "./cro-view.js";
 
 const app = document.getElementById("app");
 let lang = (() => { try { return localStorage.getItem("lang") || "ar"; } catch { return "ar"; } })();
@@ -30,12 +32,14 @@ function nav(active) {
   return `<header class="wrap nav">
     <a class="wordmark" href="#/" aria-label="zeka · ${T.brand}">${LOGO}<span class="product">${T.brand}</span></a>
     <nav class="links" aria-label="main">
-      <a href="#/" class="hide-sm" ${active === "home" ? 'aria-current="page"' : ""}>${T.nav_new}</a>
+      <a href="#/" class="hide-sm" ${active === "home" || active === "report" ? 'aria-current="page"' : ""}>SEO Audit</a>
+      <a href="#/insights" ${active === "insights" ? 'aria-current="page"' : ""}>Console & Analytics</a>
+      <a href="#/cro" ${active === "cro" ? 'aria-current="page"' : ""}>CRO & UX</a>
       <button class="lang" data-act="lang" lang="${lang === "ar" ? "en" : "ar"}">${T.lang_switch}</button>
     </nav>
   </header>`;
 }
-const footer = () => `<footer class="wrap foot">${T.footer}</footer>`;
+const footer = () => "";
 
 function ruler(score, big) {
   const n = score == null ? 0 : Math.round(score / 2);
@@ -67,7 +71,12 @@ async function renderHome() {
           <div class="form-error" role="alert" hidden></div>
         </form>
       </div>
-      <div class="specimen" aria-hidden="true">${specimenHTML()}<span class="lens-hint">${T.lens_hint}</span></div>
+      <div class="specimen" aria-hidden="true">${specimenHTML()}</div>
+    </section>
+    <section class="wrap tools" aria-label="tools">
+      <a class="tool on" href="#/"><span class="tool-ic">SEO</span><b>SEO Audit</b><small>${T.tool_seo}</small></a>
+      <a class="tool" href="#/insights"><span class="tool-ic">GA</span><b>Search Console & Analytics Insights</b><small>${T.tool_ins}</small></a>
+      <a class="tool" href="#/cro"><span class="tool-ic">UX</span><b>CRO & UX Audit</b><small>${T.tool_cro}</small></a>
     </section>
   </main>${footer()}`;
   unmountLens = mountLens(app.querySelector(".specimen"));
@@ -424,6 +433,8 @@ async function route() {
   unmountLens?.(); unmountLens = null;
   const h = location.hash;
   if (h.startsWith("#/report/")) await renderReport(decodeURIComponent(h.slice(9)));
+  else if (h === "#/cro") { document.title = `CRO & UX Audit · ${T.brand}`; renderCro(app, lang, nav("cro")); }
+  else if (h === "#/insights") { document.title = `Console & Analytics · ${T.brand}`; renderInsights(app, lang, nav("insights")); }
   else if (!running) await renderHome();
   window.scrollTo(0, 0);
 }
