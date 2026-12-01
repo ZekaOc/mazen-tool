@@ -247,6 +247,7 @@ export const STR = {
 };
 
 export const ISSUES = {
+  rate_limited: { ar: ["الموقع حدّ من الطلبات (429 Too Many Requests)", "الاستضافة أو جدار الحماية رفض بعض الطلبات لأنها كثيرة، فهذه الروابط لم تُفحص ولم تُحسب كمشاكل. أعد التحليل بعدد صفحات أقل، أو اسمح للأداة في جدار الحماية (مثل Wordfence أو Cloudflare)."], en: ["The site rate-limited the crawl (429 Too Many Requests)", "The host or firewall refused some requests for being too many, so these URLs weren't checked and aren't counted as problems. Re-run with fewer pages, or allow the tool in your firewall (e.g. Wordfence or Cloudflare)."] },
   ai_search_blocked: { ar: ["robots.txt يمنع بوتات البحث بالذكاء الاصطناعي", "اسمح لـ OAI-SearchBot و Claude-SearchBot و PerplexityBot في robots.txt حتى يظهر موقعك ويُستشهد به في إجابات الذكاء الاصطناعي. يمكنك منع بوتات التدريب (GPTBot و ClaudeBot) بشكل منفصل."], en: ["robots.txt blocks AI search bots", "Allow OAI-SearchBot, Claude-SearchBot and PerplexityBot so AI answers can show and cite your site. Training bots (GPTBot, ClaudeBot) can be blocked separately."] },
   ai_llms_missing: { ar: ["لا يوجد ملف llms.txt", "أنشئ ملف /llms.txt بعنوان الموقع ووصف قصير وروابط أهم الصفحات بصيغة Markdown؛ يساعد نماذج الذكاء الاصطناعي على فهم الموقع."], en: ["No llms.txt file", "Create /llms.txt with the site name, a short summary and links to key pages in Markdown to help AI models understand the site."] },
   ai_js_content: { ar: ["المحتوى لا يظهر إلا بعد تشغيل JavaScript", "أغلب بوتات الذكاء الاصطناعي لا تشغّل JavaScript وترى الصفحة فارغة. استخدم Server-Side Rendering أو Pre-rendering."], en: ["Content only appears after JavaScript runs", "Most AI crawlers don't run JavaScript and see an empty page. Use server-side rendering or pre-rendering."] },
@@ -356,6 +357,7 @@ export const ISSUES = {
 
 // Positive labels shown under "Passed Checks".
 export const PASS = {
+  rate_limited: { ar: "كل الروابط اتفحصت بدون حظر", en: "Every URL was checked without rate limiting" },
   ai_search_blocked: { ar: "بوتات البحث بالذكاء الاصطناعي مسموح لها", en: "AI search bots are allowed" },
   ai_llms_missing: { ar: "ملف llms.txt موجود", en: "llms.txt present" },
   ai_js_content: { ar: "المحتوى يظهر بدون JavaScript", en: "Content visible without JavaScript" },

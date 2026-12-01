@@ -2,7 +2,36 @@
 import { extractPage } from "./extract.js";
 
 /** Fetch any URL through the proxy. Returns { status, final, chain, ttfb, ms, ctype, robots, text, error }. */
-export async function proxy(url, { max = 3_000_000, accept, signal, bodyless = false, timeout = 30000 } = {}) {
+// Polite crawling: when a site answers 429 (Too Many Requests) or 503, every request slows down,
+// waits, and the same URL is retried, so rate limiting isn't reported as broken pages.
+const gate = { gap: 0, until: 0, next: 0, limited: new Set() };
+const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); });
+export function resetGate() { gate.gap = 0; gate.until = 0; gate.next = 0; gate.limited = new Set(); }
+export const rateLimitedUrls = () => [...gate.limited];
+async function waitTurn(signal) {
+  const now = Date.now();
+  const at = Math.max(now, gate.until, gate.next);
+  gate.next = at + gate.gap;
+  if (at > now) await sleep(at - now, signal);
+}
+
+export async function proxy(url, opts = {}) {
+  for (let attempt = 0; ; attempt++) {
+    await waitTurn(opts.signal);
+    const r = await proxyOnce(url, opts);
+    if (r.status !== 429 && r.status !== 503) {
+      if (gate.gap) gate.gap = Math.max(0, Math.round(gate.gap * 0.97) - 5); // speed back up slowly
+      if (r.status) gate.limited.delete(url);
+      return r;
+    }
+    // back off for everyone, then retry this URL
+    gate.gap = Math.min(2000, Math.max(300, gate.gap * 2));
+    gate.until = Date.now() + 3000 * (attempt + 1);
+    if (attempt >= 3 || opts.signal?.aborted) { if (r.status === 429) gate.limited.add(url); return r; }
+  }
+}
+
+async function proxyOnce(url, { max = 3_000_000, accept, signal, bodyless = false, timeout = 30000 } = {}) {
   const q = new URLSearchParams({ url });
   if (accept) q.set("accept", accept);
   // never wait forever on one slow site: give up on this URL after `timeout`, but still honour Cancel

@@ -1,6 +1,6 @@
 // Runs an analysis: discover → crawl pages (+ PageSpeed in parallel) → link check → score.
 import { buildReport } from "./checks.js";
-import { discoverSite, getPage, checkLinks, checkImages, runPsi } from "./remote.js";
+import { discoverSite, getPage, checkLinks, checkImages, runPsi, resetGate, rateLimitedUrls } from "./remote.js";
 
 const SKIP_EXT = /\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|rar|mp4|mp3|webm|css|js|json|xml|txt|docx?|xlsx?|pptx?)(\?|$)/i;
 const strip = (u) => { try { const x = new URL(u); x.hash = ""; for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|msclkid|ref$|srsltid|_ga|mc_)/i.test(k)) x.searchParams.delete(k); x.searchParams.sort(); const path = x.pathname.replace(/%[0-9a-f]{2}/gi, (m) => m.toUpperCase()).replace(/\/index\.(html?|php)$/i, "/").replace(/\/+$/, ""); return x.hostname.toLowerCase().replace(/^www\./, "") + path + (x.search ? x.search : ""); } catch { return u; } };
@@ -29,6 +29,7 @@ function diversify(urls) {
 }
 
 export async function analyze(domain, { limit = 50, lang = "ar", onProgress = () => {}, signal } = {}) {
+  resetGate();
   onProgress({ step: "discover" });
   const discover = await discoverSite(domain, signal);
   const homeUrl = discover.home.url;
@@ -103,5 +104,5 @@ export async function analyze(domain, { limit = 50, lang = "ar", onProgress = ()
   await psiDone;
 
   onProgress({ step: "score" });
-  return buildReport({ discover, pages, linkStatus, imageInfo, psi, settings: { limit, lang } });
+  return buildReport({ discover, pages, linkStatus, imageInfo, psi, rateLimited: rateLimitedUrls(), settings: { limit, lang } });
 }

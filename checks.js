@@ -47,7 +47,8 @@ export const groupDupes = (pages, keyFn) => {
   return [...m.entries()].filter(([, v]) => v.length > 1);
 };
 
-export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, psi = {}, settings = {} }) {
+export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, psi = {}, rateLimited = [], settings = {} }) {
+  const RL = (st) => st === 429; // rate limited by the site: not checked, not broken
   // one record per final URL: a redirect that lands on an already-crawled page isn't a second page
   const byFinal = new Map();
   for (const p of pages.filter((p) => p.status === 200 && p.title !== undefined)) {
@@ -155,7 +156,7 @@ export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, 
     s.check("img_old_format", "notice", imgs.filter((i) => /^(jpe?g|png|gif|bmp)$/.test(i.ext)).map((i) => im(i)), T);
     const weighed = Object.entries(imageInfo).filter(([, v]) => v.size);
     s.check("img_heavy", "warning", weighed.filter(([, v]) => v.size > 300 * 1024).sort((a, b) => b[1].size - a[1].size).map(([u, v]) => ({ url: u, note: `${Math.round(v.size / 1024)} KB · ${seen.get(u)?.page || ""}` })), Math.max(1, weighed.length));
-    s.check("img_broken", "warning", Object.entries(imageInfo).filter(([, v]) => v.status >= 400).map(([u, v]) => ({ url: u, note: `${v.status} · ${seen.get(u)?.page || ""}` })), Math.max(1, Object.keys(imageInfo).length));
+    s.check("img_broken", "warning", Object.entries(imageInfo).filter(([, v]) => v.status >= 400 && !RL(v.status)).map(([u, v]) => ({ url: u, note: `${v.status} · ${seen.get(u)?.page || ""}` })), Math.max(1, Object.keys(imageInfo).length));
     s.check("img_no_lazy", "notice", P.filter((p) => (p.images || []).length > 4 && !(p.images || []).some((i) => i.lazy)).map((p) => ref(p, (p.images || []).length)), N);
     s.data = { total: T, withAlt: imgs.filter((i) => i.alt).length, modern: imgs.filter((i) => /^(webp|avif|svg)$/.test(i.ext)).length,
       weighed: weighed.length, avgKb: weighed.length ? Math.round(weighed.reduce((a, [, v]) => a + v.size, 0) / weighed.length / 1024) : null };
@@ -204,7 +205,7 @@ export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, 
       for (const l of (p.links || []).filter((l) => l.internal)) {
         const k = strip(l.href);
         const st = statusOf.get(k);
-        if (st && (st.status >= 400 || st.status === 0)) { if (!broken.has(k)) broken.set(k, { status: st.status, from: new Set() }); broken.get(k).from.add(p.finalUrl || p.url); }
+        if (st && (st.status >= 400 || st.status === 0) && !RL(st.status)) { if (!broken.has(k)) broken.set(k, { status: st.status, from: new Set() }); broken.get(k).from.add(p.finalUrl || p.url); }
         if (st && st.hops > 0 && st.status < 400) { if (!redirected.has(k)) redirected.set(k, new Set()); redirected.get(k).add(p.finalUrl || p.url); }
         if (k !== strip(p.finalUrl || p.url)) { if (!inbound.has(k)) inbound.set(k, new Set()); inbound.get(k).add(strip(p.finalUrl || p.url)); }
       }
@@ -310,11 +311,12 @@ export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, 
     if (discover.robots?.found) s.site("robots_blocks_all", "critical", discover.robots.blocksAll);
     s.site("sitemap_missing", "warning", !(discover.sitemaps || []).length);
     const sm = new Set((discover.sitemapUrls || []).map(strip));
-    const badSm = pages.filter((p) => sm.has(strip(p.url)) && (p.status !== 200 || (p.chain || []).length || p.noindex));
+    const badSm = pages.filter((p) => sm.has(strip(p.url)) && !RL(p.status) && (p.status !== 200 || (p.chain || []).length || p.noindex));
     const smCrawled = pages.filter((p) => sm.has(strip(p.url))).length;
     s.check("sitemap_bad_urls", "warning", badSm.map((p) => ({ url: p.url, note: p.noindex ? "noindex" : (p.chain || []).length ? `${p.chain[0].status} → ${p.finalUrl}` : String(p.status || p.error) })), smCrawled);
     const crawled = pages.length;
-    s.check("status_errors", "critical", pages.filter((p) => !p.status || p.status >= 400).map((p) => ({ url: p.url, note: String(p.status || p.error || "—") })), crawled);
+    if (rateLimited.length) s.site("rate_limited", "notice", true, { note: `${rateLimited.length} URL` });
+    s.check("status_errors", "critical", pages.filter((p) => (!p.status || p.status >= 400) && !RL(p.status)).map((p) => ({ url: p.url, note: String(p.status || p.error || "—") })), crawled);
     s.check("redirect_chain", "warning", pages.filter((p) => (p.chain || []).length > 1).map((p) => ({ url: p.url, note: p.chain.map((c) => c.status).join(" → ") + ` → ${p.finalUrl}` })), crawled);
     s.check("noindex_pages", "notice", okPages.filter((p) => p.noindex).map((p) => ref(p, p.robots)), okPages.length);
     s.check("canonical_missing", "warning", P.filter((p) => !(p.canonicals || []).length).map((p) => ref(p)), N);
@@ -325,7 +327,9 @@ export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, 
     const arish = P.some((p) => /[؀-ۿ]/.test(p.title || "")), enish = P.some((p) => p.title && !/[؀-ۿ]/.test(p.title));
     if ((langs.has("ar") && langs.has("en")) || (arish && enish)) s.check("hreflang_missing", "notice", P.filter((p) => !(p.hreflang || []).length).map((p) => ref(p, p.lang || "")), N);
     s.check("mixed_content", "warning", P.filter((p) => p.mixed > 0).map((p) => ref(p, p.mixed)), N);
-    s.check("url_issues", "notice", P.filter((p) => { const u = new URL(p.finalUrl || p.url); const path = u.pathname; return /[A-Z]/.test(path) || /_/.test(path) || (p.finalUrl || p.url).length > 115 || (u.search && !/^\?(lang|page)=/i.test(u.search)); }).map((p) => ref(p)), N);
+    // judge the URL as people read it: Arabic slugs are long only when percent-encoded
+    const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+    s.check("url_issues", "notice", P.filter((p) => { const u = new URL(p.finalUrl || p.url); const path = dec(u.pathname); return /[A-Z]/.test(path) || /_/.test(path) || [...dec(u.href)].length > 115 || (u.search && !/^\?(lang|page)=/i.test(u.search)); }).map((p) => ref(p)), N);
     const tt = pages.filter((p) => p.ttfb).map((p) => p.ttfb);
     const avgTtfb = tt.length ? Math.round(tt.reduce((a, b) => a + b, 0) / tt.length) : 0;
     s.site("slow_ttfb", "warning", avgTtfb > 1500, { note: `${avgTtfb} ms` });

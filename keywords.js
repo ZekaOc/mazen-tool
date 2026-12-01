@@ -13,6 +13,7 @@ export function normalize(s) {
     .replace(/ى/g, "ي")
     .replace(/ة(?=\s|$)/g, "ه")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/(^|\s)وال(?=\p{L}{3})/gu, "$1ال") // "والتطوير" → "التطوير"
     .replace(/\s+/g, " ")
     .trim();
 }

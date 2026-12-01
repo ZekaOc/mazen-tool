@@ -183,7 +183,9 @@ export function extractPage(html, pageUrl, headers = {}) {
   let type = "page";
   if (origin.pathname === "/" || origin.pathname === "") type = "home";
   else if (allTypes.some((t) => /^Product$/i.test(t)) || /\/(product|products|p|item|shop\/[^/]+\/[^/]+)\/|\/منتج/.test(path) || og.type === "product") type = "product";
-  else if (allTypes.some((t) => /Article|BlogPosting|NewsArticle/i.test(t)) || /\/(blog|blogs|article|articles|news|post|posts|مقال|مدونة)\//.test(path) || og.type === "article") type = "article";
+  // og:type "article" alone isn't enough: SEO plugins put it on every WordPress page
+  else if (/\/(about|contact|من-نحن|تواصل[^/]*|اتصل[^/]*|المدون[ةه]|blog)\/?$/.test(path)) type = "page";
+  else if (allTypes.some((t) => /BlogPosting|NewsArticle/i.test(t)) || (allTypes.some((t) => /^Article$/i.test(t)) && published) || /\/(blog|blogs|article|articles|news|post|posts|مقال|مدونة)\//.test(path) || (og.type === "article" && meta('meta[property="article:published_time" i]')[0])) type = "article";
   else if (/\/(category|categories|collections?|product-category|shop|tag|تصنيف|قسم)\b/.test(path)) type = "category";
 
   return {
