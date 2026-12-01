@@ -18,8 +18,9 @@ const X = {
     wl: "White Label PDF", wlT: "تقرير باسم العميل", client: "اسم العميل", clientLogo: "لوجو العميل", agency: "اسم الوكالة", preparedBy: "إعداد", make: "إنشاء PDF", cancel: "إلغاء",
     execT: "Executive Summary", execScore: "السكور الكلي", execTop: "أهم 5 أولويات", execCounts: "عدد المشاكل", reportFor: "تقرير SEO لموقع", date: "التاريخ",
     share: "رابط مشاركة", sharing: "جاري إنشاء الرابط…", copied: "تم نسخ الرابط", shareFail: "تعذر إنشاء الرابط", shareSetup: "رابط المشاركة يحتاج إعداد KV في Cloudflare (خطوات الإعداد في رسالة التحديث).",
-    aiT: "AI Suggestions", aiD: "اقتراحات Title و Meta Description جديدة للصفحات التي فيها مشاكل، مكتوبة بالذكاء الاصطناعي. راجعها قبل الاستخدام.", aiBtn: (n) => `اقترح لـ ${n} صفحة`, aiMore: "اقترح للصفحات التالية", aiWait: "جاري الكتابة…",
-    aiSetup: "الاقتراحات تحتاج تفعيل Workers AI في Cloudflare (خطوات الإعداد في رسالة التحديث).", aiFail: "تعذر توليد الاقتراحات، جرّب مرة أخرى.", cur: "الحالي", sug: "المقترح", copy: "نسخ",
+    aiT: "AI Prompt: Title و Meta Description", aiD: "ملف فيه كل الصفحات اللي عندها مشاكل في Title أو Meta Description، ومعاه برومت جاهز. استخدمهم مع أي AI.",
+    aiS1: "اضغط \"تحميل الملف + نسخ البرومت\".", aiS2: "افتح ChatGPT أو Claude أو Gemini، وارفع الملف، والصق البرومت.", aiS3: "هيرجعلك ملف أو جدول بالعناوين والأوصاف الجديدة لكل الصفحات.",
+    aiBoth: "تحميل الملف + نسخ البرومت", aiCsv: "تحميل ملف الصفحات CSV", aiCopy: "نسخ البرومت", aiCopied: "تم نسخ البرومت ✓", aiShow: "عرض البرومت",
   },
   en: {
     platform: "Platform", tip: "On",
@@ -36,8 +37,9 @@ const X = {
     wl: "White Label PDF", wlT: "Client-branded report", client: "Client name", clientLogo: "Client logo", agency: "Agency name", preparedBy: "Prepared by", make: "Create PDF", cancel: "Cancel",
     execT: "Executive Summary", execScore: "Overall score", execTop: "Top 5 priorities", execCounts: "Issues found", reportFor: "SEO report for", date: "Date",
     share: "Share link", sharing: "Creating link…", copied: "Link copied", shareFail: "Couldn't create the link", shareSetup: "Share links need a KV namespace in Cloudflare (see the setup steps in the update message).",
-    aiT: "AI Suggestions", aiD: "New title and meta description ideas for pages with issues, written by AI. Review before using.", aiBtn: (n) => `Suggest for ${n} pages`, aiMore: "Suggest for the next pages", aiWait: "Writing…",
-    aiSetup: "Suggestions need Workers AI enabled in Cloudflare (see the setup steps in the update message).", aiFail: "Couldn't generate suggestions. Try again.", cur: "Current", sug: "Suggested", copy: "Copy",
+    aiT: "AI Prompt: titles & descriptions", aiD: "A file with every page that has a title or meta description issue, plus a ready prompt. Use them with any AI.",
+    aiS1: "Click \"Download file + copy prompt\".", aiS2: "Open ChatGPT, Claude or Gemini, attach the file and paste the prompt.", aiS3: "You get back a file or table with new titles and descriptions for every page.",
+    aiBoth: "Download file + copy prompt", aiCsv: "Download pages CSV", aiCopy: "Copy prompt", aiCopied: "Prompt copied ✓", aiShow: "Show prompt",
   },
 };
 
@@ -252,40 +254,81 @@ function alertBox(html) {
   document.body.append(d); d.showModal(); d.addEventListener("close", () => d.remove());
 }
 
-// ---------- AI title / description suggestions (Cloudflare Workers AI) ----------
-export function aiSuggestHTML(r, { lang }) {
-  const L = X[lang];
-  const n = aiTargets(r).length;
-  if (!n) return "";
-  return `<div class="xblock" data-ai><h3>${L.aiT}</h3><p class="muted">${L.aiD}</p>
-    <button class="btn small" data-ai-go>${L.aiBtn(Math.min(8, n))}</button><div data-ai-out></div></div>`;
-}
+// ---------- AI prompt + data file: paste the prompt into any AI and attach the CSV ----------
 function aiTargets(r) {
-  return (r.pages || []).filter((p) => p.status === 200 && !p.noindex && (!p.title || !p.description || [...p.title].length > 60 || [...p.title].length < 30 || [...p.description || ""].length > 160 || [...p.description || ""].length < 70));
+  const len = (x) => [...String(x || "")].length;
+  return (r.pages || []).filter((p) => p.status === 200 && !p.noindex && (!p.title || !p.description || len(p.title) > 60 || len(p.title) < 30 || len(p.description) > 160 || len(p.description) < 70));
 }
-export function wireAiSuggest(root, r, { lang, esc, short }) {
+const dec = (u) => { try { return decodeURI(u); } catch { return u; } };
+const fileName = (r) => `${r.domain}-pages-for-ai.csv`;
+function buildCSV(list) {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["URL", "Current Title", "Title Length", "Current Meta Description", "Description Length", "H1", "Target Keyword"]];
+  for (const p of list) rows.push([dec(p.finalUrl || p.url), p.title || "", [...(p.title || "")].length, p.description || "", [...(p.description || "")].length, p.h1 || "", p.keyword || ""]);
+  return "﻿" + rows.map((r) => r.map(q).join(",")).join("\r\n");
+}
+function buildPrompt(r, n, lang) {
+  const f = fileName(r);
+  if (lang === "ar") return `أنت كاتب SEO محترف متخصص في السوق السعودي.
+
+أرفقت لك ملف ${f} فيه ${n} صفحة من موقع ${r.domain} عندها مشاكل في Title أو Meta Description. كل صف فيه: الرابط، والـ Title الحالي وطوله، والـ Meta Description الحالي وطوله، والـ H1، والكلمة المستهدفة.
+
+المطلوب: اكتب Title و Meta Description جديدين لكل صفحة في الملف.
+
+القواعد:
+- Title من 45 إلى 60 حرفًا، والكلمة المستهدفة في أوله. لو الكلمة المستهدفة فاضية استنتجها من الـ H1 والرابط.
+- Meta Description من 130 إلى 155 حرفًا، محدد ومقنع، وينتهي بدعوة خفيفة لاتخاذ إجراء.
+- اكتب بنفس لغة الصفحة: العربية الفصحى للصفحات العربية، والإنجليزية للصفحات الإنجليزية.
+- لا تخترع أسعارًا أو عروضًا أو معلومات غير موجودة، ولا تستخدم إيموجي.
+- لا تكرر نفس العنوان أو الوصف لصفحتين.
+- اشتغل على كل الصفوف بدون ما تتخطى أي صفحة.
+
+أعد النتيجة كملف CSV (أو جدول لو مش هتقدر تعمل ملف) بنفس ترتيب الصفوف وبالأعمدة: URL | New Title | Title Length | New Meta Description | Description Length`;
+  return `You are a senior SEO copywriter for the Saudi market.
+
+I've attached ${f}: ${n} pages from ${r.domain} with title or meta description issues. Each row has the URL, the current title and its length, the current meta description and its length, the H1 and the target keyword.
+
+Task: write a new title and meta description for every page in the file.
+
+Rules:
+- Title: 45–60 characters, target keyword near the start. If the keyword is empty, infer it from the H1 and URL.
+- Meta description: 130–155 characters, specific and persuasive, ending with a light call to action.
+- Write in the page's own language: Modern Standard Arabic for Arabic pages, English for English pages.
+- Don't invent prices, offers or facts, and don't use emojis.
+- Never reuse the same title or description for two pages.
+- Cover every row; don't skip any page.
+
+Return a CSV file (or a table if you can't create files) in the same row order with columns: URL | New Title | Title Length | New Meta Description | Description Length`;
+}
+function download(name, text, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export function aiSuggestHTML(r, { lang }) {
+  const L = X[lang], list = aiTargets(r);
+  if (!list.length) return "";
+  return `<div class="xblock" data-ai><h3>${L.aiT} <span class="pill num">${list.length}</span></h3><p class="muted">${L.aiD}</p>
+    <ol class="ai-steps"><li>${L.aiS1}</li><li>${L.aiS2}</li><li>${L.aiS3}</li></ol>
+    <div class="ai-bar"><button class="btn small" data-ai-both>${L.aiBoth}</button><button class="btn ghost small" data-ai-csv>${L.aiCsv}</button><button class="btn ghost small" data-ai-copy>${L.aiCopy}</button><button class="btn ghost small" data-ai-show>${L.aiShow}</button></div>
+    <textarea class="ai-prompt" data-ai-text readonly hidden></textarea></div>`;
+}
+export function wireAiSuggest(root, r, { lang }) {
   const box = root.querySelector("[data-ai]"); if (!box) return;
-  const L = X[lang], list = aiTargets(r); let pos = 0;
-  const btn = box.querySelector("[data-ai-go]"), out = box.querySelector("[data-ai-out]");
-  btn.addEventListener("click", async () => {
-    const batch = list.slice(pos, pos + 8);
-    btn.disabled = true; btn.textContent = L.aiWait;
-    try {
-      const res = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lang, items: batch.map((p) => ({ url: p.finalUrl || p.url, title: p.title, description: p.description, h1: p.h1, keyword: p.keyword })) }) });
-      if (res.status === 501) { out.insertAdjacentHTML("beforeend", `<p class="muted">${L.aiSetup}</p>`); btn.remove(); return; }
-      const data = await res.json();
-      if (!res.ok || !data.items) throw new Error();
-      out.insertAdjacentHTML("beforeend", `<div class="table-wrap"><table class="itable ai-t"><thead><tr><th>URL</th><th>${L.cur}</th><th>${L.sug}</th></tr></thead><tbody>${data.items.map((it, i) => {
-        const p = batch[i] || {};
-        return `<tr><td><a class="url" href="${esc(p.finalUrl || p.url)}" target="_blank" rel="noopener"><bdi>${esc(short(p.finalUrl || p.url))}</bdi></a></td>
-        <td dir="auto"><b>${esc(p.title || "—")}</b><div class="muted small">${esc(p.description || "—")}</div></td>
-        <td dir="auto"><b>${esc(it.title || "")}</b> <small class="muted num">${[...(it.title || "")].length}</small><div class="small">${esc(it.description || "")} <small class="muted num">${[...(it.description || "")].length}</small></div>
-          <button class="btn-row" data-copy="${esc((it.title || "") + "\n" + (it.description || ""))}">${L.copy}</button></td></tr>`; }).join("")}</tbody></table></div>`);
-      pos += batch.length;
-      if (pos >= list.length) btn.remove(); else { btn.disabled = false; btn.textContent = L.aiMore; }
-    } catch { btn.disabled = false; btn.textContent = L.aiBtn(Math.min(8, list.length - pos)); out.insertAdjacentHTML("beforeend", `<p class="muted">${L.aiFail}</p>`); }
-  });
-  out.addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (b) navigator.clipboard?.writeText(b.dataset.copy); });
+  const L = X[lang], list = aiTargets(r);
+  const prompt = buildPrompt(r, list.length, lang);
+  const ta = box.querySelector("[data-ai-text]");
+  const copy = async (b) => {
+    const old = b.textContent;
+    try { await navigator.clipboard.writeText(prompt); b.textContent = L.aiCopied; }
+    catch { ta.hidden = false; ta.value = prompt; ta.select(); }
+    setTimeout(() => (b.textContent = old), 1800);
+  };
+  const csv = () => download(fileName(r), buildCSV(list), "text/csv;charset=utf-8");
+  box.querySelector("[data-ai-both]").addEventListener("click", (e) => { csv(); copy(e.currentTarget); });
+  box.querySelector("[data-ai-csv]").addEventListener("click", csv);
+  box.querySelector("[data-ai-copy]").addEventListener("click", (e) => copy(e.currentTarget));
+  box.querySelector("[data-ai-show]").addEventListener("click", () => { ta.hidden = !ta.hidden; ta.value = prompt; });
 }
 
 export const toolText = X;
