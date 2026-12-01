@@ -133,6 +133,20 @@ export function extractPage(html, pageUrl, headers = {}) {
   const localSignals = $$('a[href^="tel:"], a[href*="maps.google"], a[href*="goo.gl/maps"], iframe[src*="google.com/maps"], address').length > 0 ||
     /(\+?966|00966)\s?5\d{8}|\b05\d{8}\b|\b9200\d{5}\b/.test(textOf(doc.body || doc.documentElement));
 
+  // platform (only the first match matters)
+  const PLATFORMS = [["Salla", /salla\.(sa|network)|cdn\.salla|salla-theme/i], ["Zid", /zid\.store|zidcdn|zid-theme|media\.zid\.sa/i], ["Shopify", /cdn\.shopify\.com|Shopify\.theme/i],
+    ["WooCommerce", /woocommerce/i], ["WordPress", /wp-content|wp-includes|<meta[^>]+generator[^>]+WordPress/i], ["Wix", /static\.wixstatic\.com|wix-warmup/i],
+    ["Magento", /mage\/cookies|Magento_/i], ["Webflow", /webflow\.(com|io)|data-wf-page/i], ["Squarespace", /squarespace\.com/i], ["OpenCart", /catalog\/view\/theme/i],
+    ["Next.js", /__NEXT_DATA__|\/_next\/static/i], ["Nuxt", /__NUXT__|\/_nuxt\//i]];
+  const platform = (PLATFORMS.find(([, re]) => re.test(html.slice(0, 400000))) || [null])[0];
+
+  // E-E-A-T: who wrote it and when
+  const ldAuthor = schema.items.some((i) => i.keys.includes("author"));
+  const author = !!(meta('meta[name="author" i], meta[property="article:author" i]')[0] || $('[rel="author"], [itemprop="author"], .author, .byline, [class*="author" i]') || ldAuthor);
+  const published = meta('meta[property="article:published_time" i]')[0] || schema.items.map((i) => i.sample.datePublished).find(Boolean) || $("time[datetime]")?.getAttribute("datetime") || null;
+  const modified = meta('meta[property="article:modified_time" i], meta[property="og:updated_time" i]')[0] || schema.items.map((i) => i.sample.dateModified).find(Boolean) || null;
+  const sameAs = schema.items.filter((i) => i.types.some((t) => /Organization|LocalBusiness|Store|Corporation/i.test(t))).reduce((a, i) => a + (i.sample.sameAs || 0), 0);
+
   // ---------- headings ----------
   const headings = $$("h1,h2,h3,h4,h5,h6").slice(0, 120).map((e) => ({ l: Number(e.tagName[1]), t: textOf(e).slice(0, 200) }));
 
@@ -149,10 +163,17 @@ export function extractPage(html, pageUrl, headers = {}) {
     mainEl = body;
   }
   const contentText = textOf(mainEl);
+  const lists = $$("ul, ol", mainEl).filter((l) => l.querySelectorAll("li").length >= 2).length;
+  const tables = $$("table", mainEl).length;
   const wordCount = countWords(contentText);
   const paragraphs = $$("p", mainEl).map((e) => textOf(e)).filter((p) => countWords(p) >= 8);
   const intro = (paragraphs[0] || contentText).split(" ").slice(0, 100).join(" ");
   const norm = contentText.toLowerCase().replace(/[ً-ْ]/g, "");
+  const firstPara = paragraphs[0] ? countWords(paragraphs[0]) : 0;
+  // content that only appears after JavaScript runs: an app shell with almost no text in the raw HTML
+  const jsDependent = wordCount < 60 && countWords(fullText) < 100 && (/<div[^>]+id=["'](root|app|__next|__nuxt|svelte)["'][^>]*>\s*<\/div>/i.test(html) || (html.match(/<script/gi) || []).length > 15);
+  const QWORDS = /^(كيف|ما|ماذا|لماذا|متى|هل|أين|اين|كم|من هو|ما هي|ما هو|what|how|why|when|where|which|who|can|does|is|are|should)\b/i;
+  const questions = headings.filter((h) => h.l >= 2 && (/[?؟]\s*$/.test(h.t) || QWORDS.test(h.t))).length;
   const contentHash = wordCount >= 30 ? hash(norm) : null;
 
   // ---------- page type ----------
@@ -180,19 +201,20 @@ export function extractPage(html, pageUrl, headers = {}) {
     textRatio: html.length ? Math.round((fullText.length / html.length) * 100) : 0,
     htmlBytes: html.length,
     localSignals,
-    type,
+    type, platform, author, published, modified, sameAs, lists, tables, firstPara, jsDependent, questions,
   };
 }
 
 function summarize(node) {
   const pick = {};
-  for (const k of ["name", "headline", "price", "priceCurrency", "author", "datePublished", "ratingValue"]) {
+  for (const k of ["name", "headline", "price", "priceCurrency", "author", "datePublished", "dateModified", "ratingValue"]) {
     if (node[k] !== undefined) pick[k] = typeof node[k] === "object" ? (node[k]?.name || "[object]") : String(node[k]).slice(0, 80);
   }
   if (node.offers) {
     const o = [].concat(node.offers)[0] || {};
     pick.offers = { price: o.price ?? o.lowPrice ?? null, priceCurrency: o.priceCurrency ?? null, availability: o.availability ?? null };
   }
+  if (node.sameAs) pick.sameAs = [].concat(node.sameAs).length;
   if (node.aggregateRating) pick.aggregateRating = true;
   if (node.review) pick.review = true;
   if (node.image) pick.image = true;

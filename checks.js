@@ -1,8 +1,8 @@
 // Turns crawl data into sections, issues and scores.
 import { detectKeyword, overlap, normalize, slugText } from "./keywords.js";
 
-export const SECTIONS = ["meta", "headings", "content", "images", "keywords", "links", "schema", "technical", "speed", "mobile"];
-export const WEIGHTS = { meta: 12, headings: 8, content: 14, images: 8, keywords: 12, links: 10, schema: 8, technical: 14, speed: 7, mobile: 7 };
+export const SECTIONS = ["meta", "headings", "content", "images", "keywords", "links", "schema", "ai", "technical", "speed", "mobile"];
+export const WEIGHTS = { meta: 12, headings: 8, content: 14, images: 8, keywords: 12, links: 10, schema: 8, ai: 8, technical: 14, speed: 7, mobile: 7 };
 const DEDUCT = { critical: 35, warning: 20, notice: 8 };
 const THIN = { product: 150, article: 600, page: 250, category: 150, home: 250 };
 
@@ -47,7 +47,7 @@ export const groupDupes = (pages, keyFn) => {
   return [...m.entries()].filter(([, v]) => v.length > 1);
 };
 
-export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settings = {} }) {
+export function buildReport({ discover, pages, linkStatus = {}, imageInfo = {}, psi = {}, settings = {} }) {
   // one record per final URL: a redirect that lands on an already-crawled page isn't a second page
   const byFinal = new Map();
   for (const p of pages.filter((p) => p.status === 200 && p.title !== undefined)) {
@@ -120,6 +120,19 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     const cd = groupDupes(P, (p) => p.contentHash);
     s.check("content_duplicate", "critical", cd.flatMap(([, g]) => g.map((p) => ref(p))), N, { groups: cd.map(([, g]) => g.map((p) => p.finalUrl || p.url)) });
     s.check("text_ratio_low", "notice", P.filter((p) => p.textRatio < 10).map((p) => ref(p, `${p.textRatio}%`)), N);
+    // E-E-A-T: articles should say who wrote them and when; the site should say who is behind it
+    const arts = P.filter((p) => p.type === "article");
+    s.check("eeat_author_missing", "warning", arts.filter((p) => !p.author).map((p) => ref(p, p.title || "")), arts.length);
+    s.check("eeat_date_missing", "notice", arts.filter((p) => !p.published && !p.modified).map((p) => ref(p, p.title || "")), arts.length);
+    const homeLinks = (okPages.find((p) => p.type === "home")?.links || []).map((l) => (l.href + " " + l.text).toLowerCase());
+    const decodeL = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+    const hl = homeLinks.map(decodeL).join(" | ");
+    if (homeLinks.length) {
+      s.site("eeat_about_missing", "warning", !/about|من-نحن|من نحن|عن-المتجر|عن المتجر|عن-الشركة|عن الشركة|who-we-are|من-نحن/.test(hl));
+      s.site("eeat_contact_missing", "warning", !/contact|تواصل|اتصل|اتصال/.test(hl));
+    }
+    const yearNow = new Date().getFullYear();
+    s.check("title_old_year", "notice", P.filter((p) => (String(p.title || "").match(/\b(20[0-3]\d)\b/g) || []).some((y) => +y < yearNow - 1 && +y > 2005)).map((p) => ref(p, p.title)), N);
     const byType = {};
     for (const p of P) { const t = (byType[p.type] ||= { count: 0, words: 0 }); t.count++; t.words += p.wordCount; }
     for (const t of Object.values(byType)) t.avg = Math.round(t.words / t.count);
@@ -140,8 +153,12 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     s.check("img_alt_long", "notice", imgs.filter((i) => len(i.alt) > 125).map((i) => im(i, i.alt)), T);
     s.check("img_no_dims", "notice", imgs.filter((i) => !i.dims).map((i) => im(i)), T);
     s.check("img_old_format", "notice", imgs.filter((i) => /^(jpe?g|png|gif|bmp)$/.test(i.ext)).map((i) => im(i)), T);
+    const weighed = Object.entries(imageInfo).filter(([, v]) => v.size);
+    s.check("img_heavy", "warning", weighed.filter(([, v]) => v.size > 300 * 1024).sort((a, b) => b[1].size - a[1].size).map(([u, v]) => ({ url: u, note: `${Math.round(v.size / 1024)} KB · ${seen.get(u)?.page || ""}` })), Math.max(1, weighed.length));
+    s.check("img_broken", "warning", Object.entries(imageInfo).filter(([, v]) => v.status >= 400).map(([u, v]) => ({ url: u, note: `${v.status} · ${seen.get(u)?.page || ""}` })), Math.max(1, Object.keys(imageInfo).length));
     s.check("img_no_lazy", "notice", P.filter((p) => (p.images || []).length > 4 && !(p.images || []).some((i) => i.lazy)).map((p) => ref(p, (p.images || []).length)), N);
-    s.data = { total: T, withAlt: imgs.filter((i) => i.alt).length, modern: imgs.filter((i) => /^(webp|avif|svg)$/.test(i.ext)).length };
+    s.data = { total: T, withAlt: imgs.filter((i) => i.alt).length, modern: imgs.filter((i) => /^(webp|avif|svg)$/.test(i.ext)).length,
+      weighed: weighed.length, avgKb: weighed.length ? Math.round(weighed.reduce((a, [, v]) => a + v.size, 0) / weighed.length / 1024) : null };
     s.compute();
   }
 
@@ -216,6 +233,7 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     s.check("nofollow_internal", "notice", P.filter((p) => (p.links || []).some((l) => l.internal && l.nofollow)).map((p) => ref(p, (p.links || []).filter((l) => l.internal && l.nofollow).map((l) => l.href).slice(0, 2).join(" , "))), N);
     s.check("anchor_empty", "notice", P.filter((p) => (p.links || []).some((l) => !l.text)).map((p) => ref(p, (p.links || []).filter((l) => !l.text).length)), N);
     s.data = {
+      suggestions: linkSuggestions(P, inbound),
       avgInternal: N ? Math.round(P.reduce((a, p) => a + uniqInternal(p), 0) / N) : 0,
       top: [...inbound.entries()].sort((a, b) => b[1].size - a[1].size).slice(0, 6).map(([u, f]) => ({ url: u, count: f.size })),
       broken: broken.size,
@@ -260,6 +278,28 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     s.compute();
   }
 
+  // ---------------- AI SEARCH (GEO) ----------------
+  {
+    const s = S("ai");
+    const ai = discover.robots?.ai || {};
+    const SEARCH_BOTS = ["OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Perplexity-User", "Bingbot"];
+    const blockedSearch = SEARCH_BOTS.filter((b) => /^blocked/.test(ai[b] || ""));
+    if (discover.robots?.found) s.site("ai_search_blocked", blockedSearch.length >= 3 ? "critical" : "warning", blockedSearch.length > 0, { note: blockedSearch.join(", ") });
+    s.site("ai_llms_missing", "notice", !discover.llms?.found);
+    s.check("ai_js_content", "critical", P.filter((p) => p.jsDependent).map((p) => ref(p, p.wordCount)), N);
+    const long = P.filter((p) => p.wordCount >= 400 && (p.type === "article" || p.type === "page"));
+    s.check("ai_no_questions", "notice", long.filter((p) => !p.questions).map((p) => ref(p, p.title || "")), long.length);
+    s.check("ai_no_structure", "notice", long.filter((p) => !p.lists && !p.tables).map((p) => ref(p, p.wordCount)), long.length);
+    const arts = P.filter((p) => p.type === "article");
+    s.check("ai_long_intro", "notice", arts.filter((p) => p.firstPara > 90 || p.firstPara === 0).map((p) => ref(p, p.firstPara || "—")), arts.length);
+    s.check("ai_no_dates", "notice", arts.filter((p) => !p.modified && !p.published).map((p) => ref(p)), arts.length);
+    const homeP = okPages.find((p) => p.type === "home");
+    const orgTypes = (p) => (p?.schema?.items || []).some((i) => i.types.some((t) => /Organization|LocalBusiness|Store|Corporation/i.test(t)));
+    if (homeP && orgTypes(homeP)) s.site("ai_no_sameas", "notice", !homeP.sameAs);
+    s.data = { bots: ai, llms: discover.llms || { found: false }, robotsFound: !!discover.robots?.found, jsPages: P.filter((p) => p.jsDependent).length };
+    s.compute();
+  }
+
   // ---------------- TECHNICAL ----------------
   {
     const s = S("technical");
@@ -290,6 +330,26 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
     const avgTtfb = tt.length ? Math.round(tt.reduce((a, b) => a + b, 0) / tt.length) : 0;
     s.site("slow_ttfb", "warning", avgTtfb > 1500, { note: `${avgTtfb} ms` });
     s.check("charset_missing", "notice", P.filter((p) => !p.charset).map((p) => ref(p)), N);
+    // security headers on the homepage response
+    const sec = discover.home?.sec;
+    if (sec) {
+      const miss = [!discover.https?.hsts && "HSTS", !sec.xcto && "X-Content-Type-Options", !sec.xfo && !sec.csp && "X-Frame-Options / CSP", !sec.referrer && "Referrer-Policy"].filter(Boolean);
+      s.site("sec_headers", "notice", miss.length >= 2, { note: miss.join(", ") });
+    }
+    // pages Google can index that the sitemap forgets
+    if (sm.size) s.check("not_in_sitemap", "notice", P.filter((p) => p.type !== "home" && !sm.has(strip(p.finalUrl || p.url)) && !sm.has(strip(p.url))).map((p) => ref(p)), N);
+    // bilingual sites: language tag vs the language the title is written in, and hreflang that points back
+    const arTitle = (t) => /[\u0600-\u06FF]/.test(t || ""), hasLatin = (t) => /[A-Za-z]{3,}/.test(t || "");
+    s.check("lang_mismatch", "warning", P.filter((p) => p.lang && p.title && len(p.title) > 12 && ((/^ar/i.test(p.lang) && !arTitle(p.title)) || (/^en/i.test(p.lang) && arTitle(p.title) && !hasLatin(p.title)))).map((p) => ref(p, `lang="${p.lang}" · ${p.title}`)), N);
+    const byK = new Map(okPages.map((p) => [strip(p.finalUrl || p.url), p]));
+    const nonRecip = [];
+    for (const p of P) for (const h of p.hreflang || []) {
+      if (!h.href || /x-default/i.test(h.lang)) continue;
+      const k = strip(h.href); if (k === strip(p.finalUrl || p.url)) continue;
+      const other = byK.get(k);
+      if (other && !(other.hreflang || []).some((b) => strip(b.href) === strip(p.finalUrl || p.url))) nonRecip.push(ref(p, `${h.lang} → ${h.href}`));
+    }
+    s.check("hreflang_not_reciprocal", "warning", nonRecip, Math.max(1, P.filter((p) => (p.hreflang || []).length).length));
     s.data = {
       https: !!discover.https?.final, robots: !!discover.robots?.found, sitemaps: discover.sitemaps || [], sitemapCount: (discover.sitemapUrls || []).length,
       avgTtfb, crawled, ok: okPages.length, noindex: okPages.filter((p) => p.noindex).length,
@@ -361,7 +421,8 @@ export function buildReport({ discover, pages, linkStatus = {}, psi = {}, settin
       h1: (p.headings || []).find((h) => h.l === 1)?.t || null, words: p.wordCount ?? null, noindex: !!p.noindex, keyword: p.kw?.keyword || null,
       ttfb: p.ttfb ?? null,
     })),
-    discover: { origin: discover.origin, host: discover.host, https: discover.https, www: discover.www, robots: discover.robots, sitemaps: discover.sitemaps, sitemapCount: (discover.sitemapUrls || []).length },
+    platform: (okPages.find((p) => p.type === "home") || okPages[0])?.platform || null,
+    discover: { origin: discover.origin, host: discover.host, https: discover.https, www: discover.www, robots: discover.robots, llms: discover.llms, sitemaps: discover.sitemaps, sitemapCount: (discover.sitemapUrls || []).length },
   };
 }
 
@@ -376,4 +437,36 @@ function countSev(sections) {
   const c = { critical: 0, warning: 0, notice: 0 };
   for (const s of Object.values(sections)) for (const i of s.issues) c[i.sev]++;
   return c;
+}
+
+// Pages that mention another page's target keyword in their text but don't link to it.
+function linkSuggestions(P, inbound) {
+  const key = (p) => strip(p.finalUrl || p.url);
+  const targets = P.filter((p) => p.kw?.keyword && p.type !== "home" && [...String(p.kw.keyword)].length >= 4)
+    .map((p) => ({ p, k: key(p), inb: inbound.get(key(p))?.size || 0, kw: normalize(p.kw.keyword) }))
+    .filter((t) => t.kw.split(" ").length >= 1 && t.kw.length >= 4)
+    .sort((a, b) => a.inb - b.inb).slice(0, 400);
+  if (!targets.length) return [];
+  // inverted index: word -> pages whose text contains it
+  const texts = P.map((p) => " " + normalize((p.contentText || "").slice(0, 8000)) + " ");
+  const index = new Map();
+  texts.forEach((t, i) => { for (const w of new Set(t.split(" "))) if (w.length > 2) { if (!index.has(w)) index.set(w, []); index.get(w).push(i); } });
+  const linked = P.map((p) => new Set((p.links || []).filter((l) => l.internal).map((l) => strip(l.href))));
+  const out = [];
+  for (const t of targets) {
+    const words = t.kw.split(" ").filter((w) => w.length > 2);
+    if (!words.length) continue;
+    const rare = words.map((w) => index.get(w) || []).sort((a, b) => a.length - b.length)[0];
+    let n = 0;
+    for (const i of rare) {
+      if (n >= 3) break;
+      const from = P[i];
+      if (key(from) === t.k || linked[i].has(t.k)) continue;
+      if (!texts[i].includes(" " + t.kw + " ")) continue;
+      out.push({ from: from.finalUrl || from.url, to: t.p.finalUrl || t.p.url, anchor: t.p.kw.keyword, inbound: t.inb });
+      n++;
+    }
+    if (out.length >= 300) break;
+  }
+  return out;
 }

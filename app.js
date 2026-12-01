@@ -6,12 +6,16 @@ import { mountLens } from "./lens.js";
 import { LOGO } from "./logo.js";
 import { renderInsights } from "./insights-view.js";
 import { renderCro } from "./cro-view.js";
+import { renderCompare } from "./compare-view.js";
+import { listReports } from "./store.js";
+import { platformTip, platformLabel, aiPanel, linkSuggestHTML, wireLinkSuggest, serpHTML, wireSerp, progressHTML, progressText, whiteLabel, shareReport, gunzip, aiSuggestHTML, wireAiSuggest, toolText } from "./report-tools.js";
 
 const app = document.getElementById("app");
 let lang = (() => { try { return localStorage.getItem("lang") || "ar"; } catch { return "ar"; } })();
 let T = STR[lang];
 let running = null; // AbortController of the analysis in progress
 let unmountLens = null;
+let curPlatform = null; // platform of the report on screen, for platform-specific fixes
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDate = (iso) => new Date(iso).toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -35,6 +39,7 @@ function nav(active) {
       <a href="#/" class="hide-sm" ${active === "home" || active === "report" ? 'aria-current="page"' : ""}>SEO Audit</a>
       <a href="#/insights" ${active === "insights" ? 'aria-current="page"' : ""}>Console & Analytics</a>
       <a href="#/cro" ${active === "cro" ? 'aria-current="page"' : ""}>CRO & UX</a>
+      <a href="#/compare" class="hide-sm" ${active === "compare" ? 'aria-current="page"' : ""}>SEO Compare</a>
       <button class="lang" data-act="lang" lang="${lang === "ar" ? "en" : "ar"}">${T.lang_switch}</button>
     </nav>
   </header>`;
@@ -65,7 +70,7 @@ async function renderHome() {
           </div>
           <div class="form-row">
             <label for="limit">${T.pages_limit}</label>
-            <select id="limit" class="select">${[50, 100, 250, 500, 1000].map((n) => `<option value="${n}" ${n === 100 ? "selected" : ""}>${T.pages_n(n)}</option>`).join("")}</select>
+            <select id="limit" class="select">${[50, 100, 250, 500, 1000, 2500, 5000].map((n) => `<option value="${n}" ${n === 100 ? "selected" : ""}>${T.pages_n(n)}</option>`).join("")}</select>
             <span class="muted">${T.hero_note}</span>
           </div>
           <div class="form-error" role="alert" hidden></div>
@@ -77,6 +82,7 @@ async function renderHome() {
       <a class="tool on" href="#/"><span class="tool-ic">SEO</span><b>SEO Audit</b><small>${T.tool_seo}</small></a>
       <a class="tool" href="#/insights"><span class="tool-ic">GA</span><b>Search Console & Analytics Insights</b><small>${T.tool_ins}</small></a>
       <a class="tool" href="#/cro"><span class="tool-ic">UX</span><b>CRO & UX Audit</b><small>${T.tool_cro}</small></a>
+      <a class="tool" href="#/compare"><span class="tool-ic">VS</span><b>SEO Competitor Compare</b><small>${T.tool_cmp}</small></a>
     </section>
   </main>${footer()}`;
   unmountLens = mountLens(app.querySelector(".specimen"));
@@ -159,9 +165,11 @@ const statusLabel = (sc) => ({ great: T.status_great, good: T.status_good, mid: 
 const countUp = (n) => `<b class="num" data-count="${n}">${n}</b>`;
 const sevBadge = (sev) => `<span class="sev sev-${sev}">${T["sev_" + sev]}</span>`;
 
-async function renderReport(id) {
-  const r = await getReport(id).catch(() => null);
+async function renderReport(id, given, shared) {
+  const r = given || await getReport(id).catch(() => null);
   if (!r) { location.hash = "#/"; return; }
+  curPlatform = r.platform || null;
+  const ctx = { lang, T, esc, short, statusOf, fmtDate };
   document.title = `${r.domain} · ${r.overall}/100 · ${T.brand}`;
   const sevCount = (s, sev) => s.issues.filter((i) => i.sev === sev).length;
   const plan = buildPlan(r);
@@ -171,7 +179,7 @@ async function renderReport(id) {
     <section class="wrap report-head reveal">
       <div>
         <h1>${esc(r.domain)}</h1>
-        <div class="meta">${T.analyzed_on} ${fmtDate(r.createdAt)} · ${T.pages_analyzed(r.pages.length)}</div>
+        <div class="meta">${T.analyzed_on} ${fmtDate(r.createdAt)} · ${T.pages_analyzed(r.pages.length)}${r.platform ? ` · <span class="plat">${platformLabel(lang)}: <b>${esc(r.platform)}</b></span>` : ""}</div>
       </div>
       <div class="actions">
         <button class="btn ghost small" data-act="export-menu" aria-haspopup="true" aria-expanded="false">${icon.download}${T.export}</button>
@@ -179,8 +187,10 @@ async function renderReport(id) {
           <button data-act="pdf">${T.export_pdf}</button>
           <button data-act="csv">${T.export_csv}</button>
           <button data-act="json">${T.export_json}</button>
+          <button data-act="wl">${toolText[lang].wl}</button>
+          <button data-act="share">${toolText[lang].share}</button>
         </div>
-        <button class="btn small" data-act="rerun">${icon.refresh}${T.reanalyze}</button>
+        ${shared ? "" : `<button class="btn small" data-act="rerun">${icon.refresh}${T.reanalyze}</button>`}
       </div>
     </section>
 
@@ -200,6 +210,8 @@ async function renderReport(id) {
           <span class="mini">${s.score == null ? T.not_measured : ["critical", "warning", "notice"].map((sv) => sevCount(s, sv) ? `<em class="dot-${sv}">${sevCount(s, sv)}</em>` : "").join("") || `<em class="dot-pass">✓</em>`}</span>
         </a>`).join("")}</div>
     </section>
+
+    ${shared ? "" : `<section class="wrap progress-sec no-print" id="sec-progress"></section>`}
 
     <nav class="sec-tabs" aria-label="sections"><div class="wrap">${r.sections.map((s) => `<a href="#sec-${s.id}" data-jump="${s.id}" class="st-${statusOf(s.score)}"><i></i>${T.sec[s.id][0]}<b class="num">${s.score ?? "—"}</b></a>`).join("")}<a href="#sec-plan" data-jump="plan" class="tab-plan"><i></i>${T.plan.title}</a></div></nav>
 
@@ -234,9 +246,33 @@ async function renderReport(id) {
     if (b.dataset.plan === "pdf") exportPDF("plan"); else if (b.dataset.plan === "csv") exportPlanCSV(r, lang, plan, T.plan);
     else exportJSON({ ...r, sections: [{ id: "plan", phases: plan.phases.map((ph, i) => ({ phase: T.plan.phases[i][0], tasks: ph.map((it) => ({ section: it.sec, issue: it.issue.id, severity: it.issue.sev, affected: it.issue.count, impact: +it.gain.toFixed(1), effort: T.plan.efforts[it.effort], owner: T.plan.owners[it.owner] })) })) }] }, "plan");
   }));
-  app.querySelector('[data-act="rerun"]').addEventListener("click", () => run(r.origin, r.settings?.limit || 100));
+  app.querySelector('[data-act="rerun"]')?.addEventListener("click", () => run(r.origin, r.settings?.limit || 100));
+  app.querySelector('[data-act="wl"]').addEventListener("click", () => whiteLabel(r, plan, ctx, () => exportPDF()));
+  app.querySelector('[data-act="share"]').addEventListener("click", (e) => shareReport(r, lang, e.currentTarget));
+  const linksSec = r.sections.find((x) => x.id === "links");
+  if (linksSec) wireLinkSuggest(app.querySelector("#sec-links"), linksSec, ctx);
+  wireSerp(app, r, ctx);
+  wireAiSuggest(app, r, ctx);
+  if (!shared) fillProgress(r, ctx);
   initKwTable();
   animateReport(reduce);
+}
+
+async function fillProgress(r, ctx) {
+  const box = app.querySelector("#sec-progress"); if (!box) return;
+  const list = (await listReports().catch(() => [])).filter((x) => x.domain === r.domain && x.createdAt < r.createdAt);
+  const prev = list[0] ? await getReport(list[0].id).catch(() => null) : null;
+  const draw = (p) => {
+    box.innerHTML = progressHTML(r, p, ctx);
+    box.querySelector("[data-prog-file]")?.addEventListener("change", async (e) => {
+      try {
+        const o = JSON.parse(await e.target.files[0].text());
+        if (!o.sections || o.domain !== r.domain) throw new Error();
+        draw(o);
+      } catch { alert(progressText(lang).badFile); }
+    });
+  };
+  draw(prev);
 }
 
 // numbers count up, meters and rulers fill, blocks rise in as they enter the screen
@@ -294,6 +330,7 @@ function issuesTable(s) {
       </tr>
       <tr class="idetail" id="${id}" hidden><td colspan="4"><div class="detail-in">
         ${fix ? `<div class="fixbox"><b>${T.how_fix}</b><span dir="${i.lh ? "auto" : T.dir}">${esc(fix)}</span></div>` : ""}
+        ${curPlatform && platformTip(curPlatform, i.id, lang) ? `<div class="fixbox plat-tip"><b>${toolText[lang].tip} ${esc(curPlatform)}</b><span dir="${T.dir}">${esc(platformTip(curPlatform, i.id, lang))}</span></div>` : ""}
         ${urls}
       </div></td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -338,7 +375,7 @@ function sectionHTML(s, r) {
   const [name, desc] = T.sec[s.id];
   const na = s.score == null;
   const side = sidePanel(s, r);
-  const wide = s.id === "mobile" || s.id === "speed" || s.id === "keywords";
+  const wide = s.id === "mobile" || s.id === "speed" || s.id === "keywords" || s.id === "ai";
   return `<section class="section wrap st-${statusOf(s.score)}" id="sec-${s.id}" aria-labelledby="h-${s.id}">
     <div class="sec-head">
       <div><h2 id="h-${s.id}">${name}</h2><p>${desc}</p></div>
@@ -353,6 +390,9 @@ function sectionHTML(s, r) {
       ${!wide && side ? `<aside class="panel">${side}</aside>` : ""}
     </div>
     ${s.id === "keywords" ? keywordsExtra(s) : ""}
+    ${s.id === "links" ? linkSuggestHTML(s, { lang, esc, short }) : ""}
+    ${s.id === "ai" ? `<div class="xblock ai-panel">${aiPanel(s, { lang, esc })}</div>` : ""}
+    ${s.id === "meta" ? serpHTML(r, { lang }) + aiSuggestHTML(r, { lang }) : ""}
     <div class="sec-export no-print"><span>${T.sec_export}</span>
       <button class="btn ghost small" data-sx="pdf" data-sec="${s.id}">PDF</button>
       <button class="btn ghost small" data-sx="csv" data-sec="${s.id}">CSV</button>
@@ -370,11 +410,12 @@ function sidePanel(s, r) {
     case "meta": return `<h3>${T.d_site}</h3><dl class="kv"><dt>${T.d_title_len}</dt><dd class="num">${d.titleAvg}</dd><dt>${T.d_desc_len}</dt><dd class="num">${d.descAvg}</dd><dt>Title</dt><dd class="num">${d.withTitle}/${d.total}</dd><dt>Meta Description</dt><dd class="num">${d.withDesc}/${d.total}</dd></dl>`;
     case "content": return `<table class="mini"><thead><tr><th>${T.type}</th><th class="r">${T.d_count}</th><th class="r">${T.d_avg_words}</th></tr></thead><tbody>${Object.entries(d.byType || {}).map(([t, v]) => `<tr><td>${tname(t)}</td><td class="r num">${v.count}</td><td class="r num">${v.avg}</td></tr>`).join("")}</tbody></table>
       <h3>${T.d_shortest}</h3><table class="mini"><tbody>${(d.shortest || []).map((p) => `<tr><td><bdi class="url">${esc(short(p.url))}</bdi></td><td class="r num">${p.words}</td></tr>`).join("")}</tbody></table>`;
-    case "images": return `<dl class="kv"><dt>${T.d_total_images}</dt><dd class="num">${d.total}</dd><dt>Alt Text</dt><dd class="num">${d.withAlt}/${d.total}</dd><dt>WebP / AVIF / SVG</dt><dd class="num">${d.modern}/${d.total}</dd></dl>`;
+    case "images": return `<dl class="kv"><dt>${T.d_total_images}</dt><dd class="num">${d.total}</dd><dt>Alt Text</dt><dd class="num">${d.withAlt}/${d.total}</dd><dt>WebP / AVIF / SVG</dt><dd class="num">${d.modern}/${d.total}</dd>${d.avgKb != null ? `<dt>${T.d_avg_kb}</dt><dd class="num">${d.avgKb} KB</dd>` : ""}</dl>`;
     case "links": return `<dl class="kv"><dt>${T.d_avg_links}</dt><dd class="num">${d.avgInternal}</dd></dl><h3>${T.d_inbound}</h3><table class="mini"><tbody>${(d.top || []).map((p) => `<tr><td><bdi class="url">${esc(short(p.url))}</bdi></td><td class="r num">${p.count}</td></tr>`).join("")}</tbody></table>`;
     case "schema": return d.types?.length ? `<table class="mini"><thead><tr><th>${T.d_types}</th><th class="r">${T.d_pages_with}</th></tr></thead><tbody>${d.types.map((t) => `<tr><td><bdi>${esc(t.type)}</bdi></td><td class="r num">${t.pages}/${d.total}</td></tr>`).join("")}</tbody></table>` : "";
     case "technical": return `<dl class="kv"><dt>${T.d_https}</dt><dd>${d.https ? T.yes : T.no}</dd><dt>${T.d_robots}</dt><dd>${d.robots ? T.found : T.missing}</dd><dt>${T.d_sitemap}</dt><dd class="num">${d.sitemaps?.length ? d.sitemapCount : T.missing}</dd><dt>Noindex</dt><dd class="num">${d.noindex}</dd><dt>TTFB</dt><dd class="num">${d.avgTtfb} ms</dd>${Object.entries(d.statuses || {}).map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join("")}</dl>`;
     case "headings": return "";
+    case "ai": return aiPanel(s, { lang, esc });
     default: return "";
   }
 }
@@ -498,11 +539,23 @@ function speedPanel(s) {
     <div style="margin-bottom:36px"><h3 class="mt-h">${T.d_field}</h3>${field}</div>`;
 }
 
+async function renderShared(id) {
+  app.innerHTML = `${nav("report")}<main class="wrap"><p class="muted" style="padding:80px 0">…</p></main>`;
+  try {
+    const res = await fetch(`/api/share?id=${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error();
+    const r = JSON.parse(await gunzip(await res.arrayBuffer()));
+    await renderReport(null, r, true);
+  } catch { app.innerHTML = `${nav("report")}<main class="wrap"><p style="padding:80px 0">${T.shared_missing}</p></main>`; }
+}
+
 // ================= ROUTER =================
 async function route() {
   unmountLens?.(); unmountLens = null;
   const h = location.hash;
   if (h.startsWith("#/report/")) await renderReport(decodeURIComponent(h.slice(9)));
+  else if (h.startsWith("#/s/")) await renderShared(h.slice(4));
+  else if (h === "#/compare") { document.title = `SEO Compare · ${T.brand}`; renderCompare(app, lang, nav("compare"), { analyze, saveReport }); }
   else if (h === "#/cro") { document.title = `CRO & UX Audit · ${T.brand}`; renderCro(app, lang, nav("cro")); }
   else if (h === "#/insights") { document.title = `Console & Analytics · ${T.brand}`; renderInsights(app, lang, nav("insights")); }
   else if (!running) await renderHome();

@@ -50,7 +50,7 @@ export function exportPDF(only) {
 
 // ---------------- Action Plan ----------------
 // Turns every open issue into a prioritised task: how many overall points it is worth, how hard it is, and who does it.
-const W = { meta: 12, headings: 8, content: 14, images: 8, keywords: 12, links: 10, schema: 8, technical: 14, speed: 7, mobile: 7 };
+const W = { meta: 12, headings: 8, content: 14, images: 8, keywords: 12, links: 10, schema: 8, ai: 8, technical: 14, speed: 7, mobile: 7 };
 const D = { critical: 35, warning: 20, notice: 8 };
 const scoreOf = (issues) => {
   let d = 0;
@@ -62,7 +62,7 @@ const scoreOf = (issues) => {
 const QUICK = /^(title_|desc_|og_missing|h1_|heading_skip|no_h2|title_h1_mismatch|kw_not_|img_alt|lang_missing|charset_missing|robots_|sitemap_missing|canonical_|viewport_missing|zoom_disabled|http_no_redirect|noindex_pages|nofollow_internal|anchor_empty|schema_website_missing|schema_org_missing|schema_breadcrumb_missing|hreflang_missing)/;
 const HEAVY = /^(content_duplicate|content_thin|content_empty|kw_duplicate|kw_none|slow_ttfb|https_missing|orphan|depth_deep|lh:(largest|total-blocking|unused-javascript|render-blocking|server-response|bootup|mainthread))/;
 const ownerOf = (id, sec) =>
-  /^(content_|kw_|title_|desc_|h1_|heading|no_h2|img_alt|text_ratio)/.test(id) ? "content"
+  /^(content_|kw_|title_|desc_|h1_|heading|no_h2|img_alt|text_ratio|ai_no_questions|ai_no_structure|ai_long_intro|eeat_)/.test(id) ? "content"
   : /^(orphan|depth_deep|few_internal|anchor_empty|link_redirect|nofollow)/.test(id) ? "seo"
   : sec === "keywords" ? "seo" : "dev";
 

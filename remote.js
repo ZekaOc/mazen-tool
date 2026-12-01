@@ -75,11 +75,13 @@ export async function discoverSite(domain, signal) {
   const bare = host.replace(/^www\./, "");
   const altHost = host.startsWith("www.") ? bare : "www." + bare;
 
-  const [httpRes, altRes, robots] = await Promise.all([
+  const [httpRes, altRes, robots, llms] = await Promise.all([
     proxy(`http://${host}/`, { signal, bodyless: true }),
     proxy(`https://${altHost}/`, { signal, bodyless: true }),
     proxy(finalOrigin + "/robots.txt", { signal, max: 500_000, accept: "text/plain,*/*" }),
+    proxy(finalOrigin + "/llms.txt", { signal, max: 200_000, accept: "text/plain,text/markdown,*/*", timeout: 15000 }),
   ]);
+  const llmsOk = llms.status === 200 && !/<(html|!doctype)/i.test(llms.text.slice(0, 400)) && llms.text.trim().length > 20;
   const robotsOk = robots.status === 200 && !/<html/i.test(robots.text.slice(0, 400));
   const robotsInfo = robotsOk ? parseRobots(robots.text) : null;
 
@@ -87,8 +89,8 @@ export async function discoverSite(domain, signal) {
   for (const p of ["/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml", "/sitemap-index.xml"]) candidates.add(finalOrigin + p);
   const sitemaps = [], urls = new Set(), visited = new Set();
   const queue = [...candidates];
-  const deadline = Date.now() + 35000;
-  while (queue.length && visited.size < 30 && urls.size < 5000 && Date.now() < deadline) {
+  const deadline = Date.now() + 50000;
+  while (queue.length && visited.size < 60 && urls.size < 10000 && Date.now() < deadline) {
     const batch = queue.splice(0, 5).filter((u) => !visited.has(u));
     batch.forEach((u) => visited.add(u));
     const results = await Promise.all(batch.map((u) => proxy(u, { signal, max: 10_000_000, accept: "application/xml,text/xml,*/*", timeout: 20000 })));
@@ -98,12 +100,13 @@ export async function discoverSite(domain, signal) {
       const locs = [...r.text.matchAll(LOC_RE)].map((m) => m[1].replace(/&amp;/g, "&").trim());
       sitemaps.push({ url: batch[i], type: isIndex ? "index" : "urlset", count: locs.length });
       if (isIndex) locs.forEach((l) => !visited.has(l) && queue.push(l));
-      else for (const l of locs) { if (urls.size >= 5000) break; try { if (new URL(l).hostname.replace(/^www\./, "") === bare) urls.add(l); } catch {} }
+      else for (const l of locs) { if (urls.size >= 10000) break; try { if (new URL(l).hostname.replace(/^www\./, "") === bare) urls.add(l); } catch {} }
     });
   }
   return {
     input: start.href, origin: finalOrigin, host,
-    home: { url: home.final, status: home.status, chain: home.chain, ttfb: home.ttfb },
+    home: { url: home.final, status: home.status, chain: home.chain, ttfb: home.ttfb, sec: home.sec || null },
+    llms: llmsOk ? { found: true, size: llms.text.length, links: (llms.text.match(/\]\(https?:\/\//g) || []).length, title: /^#\s+.+/m.test(llms.text) } : { found: false },
     https: {
       final: finalOrigin.startsWith("https:"),
       httpRedirects: !!(httpRes.final && httpRes.final.startsWith("https:")),
@@ -142,7 +145,16 @@ function parseRobots(txt) {
   const google = groups.find((g) => g.agents.some((a) => a === "googlebot"));
   const eff = google || star;
   const blocksAll = !!eff && eff.disallow.includes("/") && !eff.allow.some((a) => a === "/" || a === "/*");
-  return { sitemaps, blocksAll, disallow: (eff?.disallow || []).filter(Boolean).slice(0, 50) };
+  // AI crawlers: which ones the site lets in (a bot without its own group follows "*")
+  const AI_BOTS = ["OAI-SearchBot", "ChatGPT-User", "GPTBot", "Claude-SearchBot", "Claude-User", "ClaudeBot", "PerplexityBot", "Perplexity-User", "Google-Extended", "Applebot-Extended", "CCBot", "Bingbot"];
+  const ai = {};
+  for (const bot of AI_BOTS) {
+    const g = groups.find((x) => x.agents.includes(bot.toLowerCase())) || star;
+    // blocking a few paths (cart, account) for everyone is normal; "partial" only when this bot has its own path rules
+    ai[bot] = !g ? "allowed" : g.disallow.includes("/") && !g.allow.some((a) => a === "/" || a === "/*") ? "blocked" : g !== star && g.disallow.filter(Boolean).length ? "partial" : "allowed";
+    if (g && g !== star) ai[bot] += "*"; // has its own rule
+  }
+  return { sitemaps, blocksAll, disallow: (eff?.disallow || []).filter(Boolean).slice(0, 50), ai };
 }
 
 // ---------------- one page ----------------
@@ -165,6 +177,21 @@ export async function checkLinks(urls, signal) {
       const u = queue.shift();
       const r = await proxy(u, { signal, bodyless: true, timeout: 15000 });
       out[u] = { status: r.status, final: r.final, hops: (r.chain || []).length, error: r.error || null };
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return out;
+}
+
+// ---------------- image weights (headers only, no download) ----------------
+export async function checkImages(urls, signal) {
+  const out = {};
+  const queue = [...urls];
+  const worker = async () => {
+    while (queue.length) {
+      const u = queue.shift();
+      const r = await proxy(u, { signal, bodyless: true, timeout: 12000, accept: "image/avif,image/webp,image/*,*/*" });
+      out[u] = { status: r.status, size: r.size ?? null, type: r.ctype || null };
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));

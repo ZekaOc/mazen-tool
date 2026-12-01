@@ -43,7 +43,12 @@ export async function onRequestGet({ request, env }) {
       status: res.status, final: current.href, chain, started, ttfb,
       ctype: res.headers.get("content-type"), robots: res.headers.get("x-robots-tag"),
       encoded: res.headers.get("content-encoding"), hsts: res.headers.get("strict-transport-security"),
-      server: res.headers.get("server"),
+      server: res.headers.get("server"), size: res.headers.get("content-length"),
+      sec: {
+        csp: !!res.headers.get("content-security-policy"), xfo: !!res.headers.get("x-frame-options"),
+        xcto: !!res.headers.get("x-content-type-options"), referrer: !!res.headers.get("referrer-policy"),
+        permissions: !!res.headers.get("permissions-policy"),
+      },
     });
   }
   return meta(new Response(null), { status: 0, error: "too_many_redirects", final: current.href, chain, started, ttfb });
@@ -54,6 +59,7 @@ function meta(res, m) {
   h.set("x-mt", encodeURIComponent(JSON.stringify({
     status: m.status, error: m.error || null, final: m.final, chain: m.chain, ttfb: m.ttfb, ms: Date.now() - m.started,
     ctype: m.ctype || null, robots: m.robots || null, encoded: m.encoded || null, hsts: m.hsts || null, server: m.server || null,
+    size: m.size ? Number(m.size) : null, sec: m.sec || null,
   })));
   return new Response(res.body, { status: 200, headers: h });
 }
