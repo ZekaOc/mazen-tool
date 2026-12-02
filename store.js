@@ -3,8 +3,12 @@ const DB = "mazen-tool", STORE = "reports";
 let dbp;
 function db() {
   return (dbp ||= new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "id" });
+    const r = indexedDB.open(DB, 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: "id" });
+      if (!d.objectStoreNames.contains("state")) d.createObjectStore("state"); // last result of each tool
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   }));
@@ -32,3 +36,16 @@ export async function listReports() {
   return (all || []).map((r) => ({ id: r.id, domain: r.domain, createdAt: r.createdAt, overall: r.overall, pages: r.pages.length, counts: r.counts }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
+
+// last result of each tool (CRO, compare, insights, last audit) so switching tabs or reloading keeps it
+async function stx(mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction("state", mode);
+    const out = fn(t.objectStore("state"));
+    t.oncomplete = () => res(out?.result);
+    t.onerror = () => rej(t.error);
+  });
+}
+export const saveState = (key, value) => stx("readwrite", (s) => s.put(value, key)).catch(() => {});
+export const loadState = (key) => stx("readonly", (s) => s.get(key)).catch(() => null);

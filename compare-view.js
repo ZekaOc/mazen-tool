@@ -1,5 +1,6 @@
 // SEO Competitor Compare: runs the full SEO audit on up to 4 sites and lines them up section by section.
 import { STR, ISSUES } from "./i18n.js";
+import { saveState, loadState, getReport } from "./store.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const st = (s) => (s == null ? "na" : s >= 90 ? "great" : s >= 70 ? "good" : s > 30 ? "mid" : "bad");
@@ -27,45 +28,72 @@ const U = {
   },
 };
 
-let last = null;
+let last = null;     // { inputs, limit, reports }
+let job = null;      // comparison in progress: keeps going if the person opens another page
+let restored = false;
+const page = () => document.querySelector('main[data-tool="compare"]');
 
-export function renderCompare(app, lang, navHTML, { analyze, saveReport }) {
+export async function renderCompare(app, lang, navHTML, { analyze, saveReport }) {
+  if (!restored) {
+    restored = true;
+    const saved = !last && (await loadState("compare"));
+    if (saved?.ids?.length) {
+      const reports = (await Promise.all(saved.ids.map((id) => getReport(id).catch(() => null)))).filter(Boolean);
+      if (reports.length) last = { inputs: saved.inputs, limit: saved.limit, reports };
+    }
+  }
   const L = U[lang] || U.ar, T = STR[lang];
-  app.innerHTML = `${navHTML}<main class="wrap ins cmp-page">
+  const inputs = job?.inputs || last?.inputs || [];
+  const lim = job?.limit || last?.limit || 100;
+  app.innerHTML = `${navHTML}<main class="wrap ins cmp-page" data-tool="compare">
     <header class="ins-head"><h1>${L.title}</h1><p>${L.sub}</p></header>
     <form class="cro-form" novalidate>
       <label class="field-label" for="cmp-main">${L.main}</label>
-      <div class="field"><input id="cmp-main" type="text" inputmode="url" spellcheck="false" placeholder="example.com" value="${esc(last?.inputs?.[0] || "")}"><button class="btn" type="submit">${L.run}</button></div>
+      <div class="field"><input id="cmp-main" type="text" inputmode="url" spellcheck="false" placeholder="example.com" value="${esc(inputs[0] || "")}"><button class="btn" type="submit">${L.run}</button></div>
       <label class="field-label">${L.comp}</label>
-      <div class="cro-comps">${[1, 2, 3].map((n) => `<input class="cro-comp" type="text" inputmode="url" spellcheck="false" placeholder="${L.ph(n)}" value="${esc(last?.inputs?.[n] || "")}">`).join("")}</div>
-      <div class="cmp-opts"><label>${L.pages} <select class="select" id="cmp-limit">${[50, 100, 250, 500].map((n) => `<option value="${n}" ${n === (last?.limit || 100) ? "selected" : ""}>${n}</option>`).join("")}</select></label><span class="muted small">${L.note}</span></div>
+      <div class="cro-comps">${[1, 2, 3].map((n) => `<input class="cro-comp" type="text" inputmode="url" spellcheck="false" placeholder="${L.ph(n)}" value="${esc(inputs[n] || "")}">`).join("")}</div>
+      <div class="cmp-opts"><label>${L.pages} <select class="select" id="cmp-limit">${[50, 100, 250, 500].map((n) => `<option value="${n}" ${n === lim ? "selected" : ""}>${n}</option>`).join("")}</select></label><span class="muted small">${L.note}</span></div>
     </form>
     <div class="cro-progress"></div><div class="cro-result"></div></main>`;
-  app.querySelector(".cro-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const inputs = [app.querySelector("#cmp-main").value, ...[...app.querySelectorAll(".cro-comp")].map((i) => i.value)].map((x) => x.trim()).filter(Boolean);
-    if (!inputs.length) return;
-    const limit = +app.querySelector("#cmp-limit").value;
-    const btn = app.querySelector(".cro-form .btn"); btn.disabled = true;
-    const prog = app.querySelector(".cro-progress");
-    prog.innerHTML = `<ol class="steps cro-steps">${inputs.map((u, i) => `<li data-i="${i}"><span class="dot"></span><span><b><bdi>${esc(u)}</bdi></b> <small class="muted">${L.waiting}</small></span></li>`).join("")}</ol>`;
-    app.querySelector(".cro-result").innerHTML = "";
-    const reports = [];
-    // one site at a time keeps the crawl polite and within the free proxy limits
-    for (let i = 0; i < inputs.length; i++) {
-      const li = prog.querySelector(`[data-i="${i}"]`); li.className = "active";
-      try {
-        const r = await analyze(inputs[i], { limit, lang, onProgress: (p) => { if (p.step === "pages") li.querySelector("small").textContent = L.crawling(p.done || 0, p.total || limit); } });
-        r.id = `${r.domain}-${Date.now()}`;
-        await saveReport(r).catch(() => {});
-        reports.push(r); li.className = "done"; li.querySelector("small").textContent = `${L.done} · ${r.overall}/100`;
-      } catch (err) { li.className = ""; li.querySelector("small").textContent = `${L.failed} (${err.detail || err.message})`; if (i === 0) { btn.disabled = false; return; } }
+  app.querySelector(".cro-form").addEventListener("submit", (e) => { e.preventDefault(); start(app, L, T, lang, analyze, saveReport); });
+  if (job) paint();
+  else if (last?.reports?.length) draw(app, L, T, lang, last.reports);
+}
+
+function paint() {
+  const root = page(); if (!root || !job) return;
+  root.querySelector(".cro-form .btn").disabled = job.running;
+  root.querySelector(".cro-progress").innerHTML = `<ol class="steps cro-steps">${job.rows.map((r) => `<li class="${r.cls}"><span class="dot"></span><span><b><bdi>${esc(r.u)}</bdi></b> <small class="muted">${esc(r.text)}</small></span></li>`).join("")}</ol>`;
+}
+
+async function start(app, L, T, lang, analyze, saveReport) {
+  if (job?.running) return;
+  const inputs = [app.querySelector("#cmp-main").value, ...[...app.querySelectorAll(".cro-comp")].map((i) => i.value)].map((x) => x.trim()).filter(Boolean);
+  if (!inputs.length) return;
+  const limit = +app.querySelector("#cmp-limit").value;
+  job = { inputs, limit, running: true, rows: inputs.map((u) => ({ u, cls: "", text: L.waiting })) };
+  app.querySelector(".cro-result").innerHTML = "";
+  paint();
+  const reports = [];
+  // one site at a time keeps the crawl polite and within the free proxy limits
+  for (let i = 0; i < inputs.length; i++) {
+    const row = job.rows[i]; row.cls = "active"; paint();
+    try {
+      const r = await analyze(inputs[i], { limit, lang, onProgress: (p) => { if (p.step === "pages") { row.text = L.crawling(p.done || 0, p.total || limit); paint(); } } });
+      r.id = `${r.domain}-${Date.now()}`;
+      await saveReport(r).catch(() => {});
+      reports.push(r); row.cls = "done"; row.text = `${L.done} · ${r.overall}/100`; paint();
+    } catch (err) {
+      row.cls = ""; row.text = `${L.failed} (${err.detail || err.message})`; paint();
+      if (i === 0) { job.running = false; paint(); return; }
     }
-    btn.disabled = false;
-    last = { inputs, limit, reports };
-    draw(app, L, T, lang, reports);
-  });
-  if (last?.reports?.length) draw(app, L, T, lang, last.reports);
+  }
+  job.running = false; paint();
+  last = { inputs, limit, reports };
+  saveState("compare", { inputs, limit, ids: reports.map((r) => r.id) });
+  const root = page();
+  if (root) draw(root.parentElement, L, T, lang, reports);
+  job = null;
 }
 
 function draw(app, L, T, lang, reps) {

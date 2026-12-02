@@ -1,6 +1,6 @@
 import { STR, ISSUES, PASS } from "./i18n.js";
 import { analyze } from "./engine.js";
-import { saveReport, getReport } from "./store.js";
+import { saveReport, getReport, saveState, loadState } from "./store.js";
 import { exportCSV, exportJSON, exportPDF, buildPlan, exportPlanCSV } from "./export.js";
 import { mountLens } from "./lens.js";
 import { LOGO } from "./logo.js";
@@ -14,6 +14,9 @@ const app = document.getElementById("app");
 let lang = (() => { try { return localStorage.getItem("lang") || "ar"; } catch { return "ar"; } })();
 let T = STR[lang];
 let running = null; // AbortController of the analysis in progress
+let prog = null;    // progress of that analysis, so leaving the page and coming back shows it again
+let lastReportId = (() => { try { return localStorage.getItem("mt-last-report"); } catch { return null; } })();
+const rememberReport = (id) => { lastReportId = id; try { localStorage.setItem("mt-last-report", id); } catch {} };
 let unmountLens = null;
 let curPlatform = null; // platform of the report on screen, for platform-specific fixes
 
@@ -36,7 +39,7 @@ function nav(active) {
   return `<header class="wrap nav">
     <a class="wordmark" href="#/" aria-label="zeka · ${T.brand}">${LOGO}<span class="product">${T.brand}</span></a>
     <nav class="links" aria-label="main">
-      <a href="#/" class="hide-sm" ${active === "home" || active === "report" ? 'aria-current="page"' : ""}>SEO Audit</a>
+      <a href="${!running && lastReportId ? `#/report/${encodeURIComponent(lastReportId)}` : "#/"}" data-seo-link class="hide-sm" ${active === "home" || active === "report" ? 'aria-current="page"' : ""}>SEO Audit</a>
       <a href="#/insights" ${active === "insights" ? 'aria-current="page"' : ""}>Console & Analytics</a>
       <a href="#/cro" ${active === "cro" ? 'aria-current="page"' : ""}>CRO & UX</a>
       <a href="#/compare" class="hide-sm" ${active === "compare" ? 'aria-current="page"' : ""}>SEO Compare</a>
@@ -74,6 +77,7 @@ async function renderHome() {
             <span class="muted">${T.hero_note}</span>
           </div>
           <div class="form-error" role="alert" hidden></div>
+          <p class="resume" hidden></p>
         </form>
       </div>
       <div class="specimen" aria-hidden="true">${specimenHTML()}</div>
@@ -94,6 +98,13 @@ async function renderHome() {
     if (!/^(https?:\/\/)?(([\p{L}\p{N}-]+\.)+[\p{L}]{2,}|localhost)(:\d+)?(\/.*)?$/iu.test(domain)) { err.textContent = T.err_invalid; err.hidden = false; form.domain.focus(); return; }
     run(domain, Number(form.limit.value));
   });
+  // a way back to the last audit
+  if (lastReportId) getReport(lastReportId).then((r) => {
+    const el = app.querySelector(".resume");
+    if (!r || !el) return;
+    el.innerHTML = `${T.last_audit} <a href="#/report/${encodeURIComponent(r.id)}"><bdi>${esc(r.domain)}</bdi> · <b class="num">${r.overall}/100</b></a>`;
+    el.hidden = false;
+  }).catch(() => {});
 }
 
 function specimenHTML() {
@@ -121,42 +132,69 @@ function specimenHTML() {
 }
 
 // ================= RUN =================
+const STEPS = ["discover", "pages", "links", "psi", "score"];
+function paintProgress() {
+  if (!prog) return;
+  const label = { discover: T.p_discover, pages: T.p_pages(prog.done || 0, prog.limit), links: T.p_links, psi: T.p_psi, score: T.p_score };
+  const idx = STEPS.indexOf(prog.step);
+  let url = prog.url || ""; try { url = decodeURIComponent(url); } catch {}
+  app.innerHTML = `${nav("home")}<main class="wrap progress" aria-live="polite">
+    <p class="domain">${esc(prog.domain.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</p>
+    <ol class="steps">${STEPS.map((st, i) => `<li data-s="${st}" class="${i < idx ? "done" : i === idx ? "active" : ""}"><span class="dot"></span><span class="t">${label[st]}</span></li>`).join("")}</ol>
+    <div class="ticker">${esc(url)}</div>
+    <div><button class="btn ghost" data-act="cancel">${T.cancel}</button></div>
+  </main>`;
+}
+const onAuditPage = () => ["", "#", "#/", "#/new"].includes(location.hash);
+
 async function run(domain, limit) {
   unmountLens?.(); unmountLens = null;
   running?.abort();
   running = new AbortController();
-  const steps = ["discover", "pages", "links", "psi", "score"];
-  const label = { discover: T.p_discover, pages: T.p_pages(0, limit), links: T.p_links, psi: T.p_psi, score: T.p_score };
-  app.innerHTML = `${nav("home")}<main class="wrap progress" aria-live="polite">
-    <p class="domain">${esc(domain.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</p>
-    <ol class="steps">${steps.map((s) => `<li data-s="${s}"><span class="dot"></span><span class="t">${label[s]}</span></li>`).join("")}</ol>
-    <div class="ticker"></div>
-    <div><button class="btn ghost" data-act="cancel">${T.cancel}</button></div>
-  </main>`;
-  const mark = (step, text) => {
-    const idx = steps.indexOf(step);
-    app.querySelectorAll(".steps li").forEach((li, i) => li.className = i < idx ? "done" : i === idx ? "active" : "");
-    if (text) app.querySelector(`[data-s="${step}"] .t`).textContent = text;
-  };
+  prog = { domain, limit, step: "discover", done: 0, url: "" };
+  if (!onAuditPage()) location.hash = "#/";
+  paintProgress();
   try {
     const report = await analyze(domain, {
       limit, lang, signal: running.signal,
       onProgress: (p) => {
-        mark(p.step, p.step === "pages" ? T.p_pages(p.done || 0, p.total || limit) : null);
-        if (p.url) { const t = app.querySelector(".ticker"); if (t) { try { t.textContent = decodeURIComponent(p.url); } catch { t.textContent = p.url; } } }
+        prog.step = p.step || prog.step;
+        if (p.step === "pages") prog.done = p.done || 0;
+        if (p.url) prog.url = p.url;
+        // update the live page only if the person is still looking at it
+        const view = app.querySelector("main.progress");
+        if (!view) return;
+        const idx = STEPS.indexOf(prog.step);
+        view.querySelectorAll(".steps li").forEach((li, i) => (li.className = i < idx ? "done" : i === idx ? "active" : ""));
+        if (p.step === "pages") view.querySelector('[data-s="pages"] .t').textContent = T.p_pages(prog.done, prog.total = p.total || limit);
+        if (p.url) { let u = p.url; try { u = decodeURIComponent(u); } catch {} view.querySelector(".ticker").textContent = u; }
       },
     });
     report.id = `${report.domain}-${Date.now()}`;
     await saveReport(report);
-    location.hash = `#/report/${encodeURIComponent(report.id)}`;
+    rememberReport(report.id);
+    running = null; prog = null;
+    if (onAuditPage()) location.hash = `#/report/${encodeURIComponent(report.id)}`;
+    else toast(`${T.audit_ready(report.domain)} <a href="#/report/${encodeURIComponent(report.id)}">${T.open_report}</a>`);
   } catch (e) {
-    if (e.name === "AbortError") { location.hash = "#/"; route(); return; }
+    running = null; prog = null;
+    if (e.name === "AbortError") { if (onAuditPage()) { location.hash = "#/"; route(); } return; }
+    if (!onAuditPage()) { toast(`${T.err_generic} ${esc(domain)}`); return; }
     await renderHome();
     const err = app.querySelector(".form-error");
     app.querySelector("#domain").value = domain;
     err.textContent = e.code === "unreachable" ? `${T.err_unreachable} (${e.detail || "—"})` : e.code === "invalid_domain" ? T.err_invalid : `${T.err_generic} ${e.message}`;
     err.hidden = false;
-  } finally { running = null; }
+  } finally { running = null; prog = null; }
+}
+
+function toast(html) {
+  document.querySelector(".toast")?.remove();
+  const t = document.createElement("div");
+  t.className = "toast"; t.setAttribute("role", "status"); t.innerHTML = html;
+  document.body.append(t);
+  t.addEventListener("click", (e) => { if (e.target.closest("a")) t.remove(); });
+  setTimeout(() => t.remove(), 15000);
 }
 
 // ================= REPORT =================
@@ -169,6 +207,7 @@ async function renderReport(id, given, shared) {
   const r = given || await getReport(id).catch(() => null);
   if (!r) { location.hash = "#/"; return; }
   curPlatform = r.platform || null;
+  if (!shared && r.id) rememberReport(r.id);
   const ctx = { lang, T, esc, short, statusOf, fmtDate };
   document.title = `${r.domain} · ${r.overall}/100 · ${T.brand}`;
   const sevCount = (s, sev) => s.issues.filter((i) => i.sev === sev).length;
@@ -190,7 +229,7 @@ async function renderReport(id, given, shared) {
           <button data-act="wl">${toolText[lang].wl}</button>
           <button data-act="share">${toolText[lang].share}</button>
         </div>
-        ${shared ? "" : `<button class="btn small" data-act="rerun">${icon.refresh}${T.reanalyze}</button>`}
+        ${shared ? "" : `<a class="btn ghost small" href="#/new">${T.new_audit}</a><button class="btn small" data-act="rerun">${icon.refresh}${T.reanalyze}</button>`}
       </div>
     </section>
 
@@ -558,9 +597,18 @@ async function route() {
   else if (h === "#/compare") { document.title = `SEO Compare · ${T.brand}`; renderCompare(app, lang, nav("compare"), { analyze, saveReport }); }
   else if (h === "#/cro") { document.title = `CRO & UX Audit · ${T.brand}`; renderCro(app, lang, nav("cro")); }
   else if (h === "#/insights") { document.title = `Console & Analytics · ${T.brand}`; renderInsights(app, lang, nav("insights")); }
-  else if (!running) await renderHome();
+  else if (running && prog) paintProgress();
+  else await renderHome();
   window.scrollTo(0, 0);
 }
+
+// "SEO Audit" in the menu always goes back to what's current: the running audit or the last report
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-seo-link]");
+  if (!a) return;
+  e.preventDefault();
+  location.hash = !running && lastReportId ? `#/report/${encodeURIComponent(lastReportId)}` : "#/";
+});
 
 app.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-act]");

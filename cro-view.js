@@ -1,5 +1,6 @@
 // CRO & UX Audit page: one site or a landing page, optionally against up to 3 competitors.
 import { auditSite, CRO_TEXT, CRO_CATS, CRO_IDS } from "./cro.js";
+import { saveState, loadState } from "./store.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const short = (u) => { try { const x = new URL(u); return decodeURIComponent(x.hostname.replace(/^www\./, "") + x.pathname).replace(/\/$/, ""); } catch { return u; } };
@@ -32,56 +33,73 @@ U.en = { ...U.ar, ...{
   advHint: "Things your competitors do that your site doesn't.", you: "You", pass: "Yes", fail: "No", details: "Details", none: "No issues.",
 } };
 
-let last = null;
+let last = null;     // finished result, also saved on this device
+let job = null;      // analysis in progress: keeps going if the person opens another page
+let restored = false;
+const page = () => document.querySelector('main[data-tool="cro"]');
 
-export function renderCro(app, lang, navHTML) {
+export async function renderCro(app, lang, navHTML) {
+  if (!restored) { restored = true; if (!last) last = await loadState("cro"); }
   const T = U[lang] || U.ar;
-  app.innerHTML = `${navHTML}<main class="wrap ins cro">
+  const inputs = job?.inputs || last?.inputs || [];
+  app.innerHTML = `${navHTML}<main class="wrap ins cro" data-tool="cro">
     <header class="ins-head"><h1>${T.title}</h1><p>${T.sub}</p></header>
     <form class="cro-form" novalidate>
       <label class="field-label" for="cro-main">${T.main}</label>
-      <div class="field"><input id="cro-main" type="text" inputmode="url" spellcheck="false" placeholder="${T.mainPh}" value="${esc(last?.inputs?.[0] || "")}"><button class="btn" type="submit">${T.run}</button></div>
+      <div class="field"><input id="cro-main" type="text" inputmode="url" spellcheck="false" placeholder="${T.mainPh}" value="${esc(inputs[0] || "")}"><button class="btn" type="submit">${T.run}</button></div>
       <p class="muted cro-note">${T.note}</p>
       <label class="field-label">${T.comp}</label>
-      <div class="cro-comps">${[1, 2, 3].map((n) => `<input class="cro-comp" type="text" inputmode="url" spellcheck="false" placeholder="${T.compPh(n)}" value="${esc(last?.inputs?.[n] || "")}">`).join("")}</div>
+      <div class="cro-comps">${[1, 2, 3].map((n) => `<input class="cro-comp" type="text" inputmode="url" spellcheck="false" placeholder="${T.compPh(n)}" value="${esc(inputs[n] || "")}">`).join("")}</div>
       <div class="form-error" role="alert" hidden></div>
     </form>
     <div class="cro-progress"></div>
     <div class="cro-result"></div>
   </main>`;
-  const form = app.querySelector(".cro-form");
-  form.addEventListener("submit", (e) => { e.preventDefault(); run(app, T, lang); });
-  if (last?.results) draw(app, T, last.results);
+  app.querySelector(".cro-form").addEventListener("submit", (e) => { e.preventDefault(); run(app, T, lang); });
+  if (job) paint(T);
+  else if (last?.results) draw(app, T, last.results);
+}
+
+function paint(T) {
+  const root = page(); if (!root || !job) return;
+  root.querySelector(".cro-form .btn").disabled = job.running;
+  root.querySelector(".cro-progress").innerHTML = `<ol class="steps cro-steps">${job.rows.map((r) => `<li class="${r.cls}"><span class="dot"></span><span><b><bdi>${esc(r.u.replace(/^https?:\/\//, ""))}</bdi></b> <small class="muted">${esc(r.text)}</small></span></li>`).join("")}</ol>`;
 }
 
 async function run(app, T, lang) {
+  if (job?.running) return;
   const inputs = [app.querySelector("#cro-main").value, ...[...app.querySelectorAll(".cro-comp")].map((i) => i.value)].map((s) => s.trim());
   const err = app.querySelector(".form-error");
   err.hidden = true;
   if (!inputs[0]) { app.querySelector("#cro-main").focus(); return; }
   const list = inputs.filter(Boolean);
-  const prog = app.querySelector(".cro-progress");
-  const btn = app.querySelector(".cro-form .btn");
-  btn.disabled = true;
+  job = { inputs, running: true, rows: list.map((u) => ({ u, cls: "active", text: "" })) };
   app.querySelector(".cro-result").innerHTML = "";
-  prog.innerHTML = `<ol class="steps cro-steps">${list.map((u, i) => `<li data-i="${i}"><span class="dot"></span><span><b><bdi>${esc(u.replace(/^https?:\/\//, ""))}</bdi></b> <small class="muted"></small></span></li>`).join("")}</ol>`;
+  paint(T);
   const results = await Promise.all(list.map(async (u, i) => {
-    const li = prog.querySelector(`[data-i="${i}"]`);
-    li.className = "active";
+    const row = job.rows[i];
     try {
-      const r = await auditSite(u, { lang, onStep: (s) => { li.querySelector("small").textContent = T.steps[s]; } });
-      li.className = "done"; li.querySelector("small").textContent = `${r.score}/100`;
+      const r = await auditSite(u, { lang, onStep: (st) => { row.text = T.steps[st]; paint(T); } });
+      row.cls = "done"; row.text = `${r.score}/100`; paint(T);
       return r;
     } catch (e) {
-      li.className = ""; li.querySelector("small").textContent = `${T.err} (${e.detail || e.message})`;
+      row.cls = ""; row.text = `${T.err} (${e.detail || e.message})`; paint(T);
       return { error: true, input: u, detail: e.detail || e.message };
     }
   }));
-  btn.disabled = false;
-  if (results[0].error) { err.textContent = `${T.err} ${results[0].input}: ${results[0].detail}. ${T.errHint}`; err.hidden = false; return; }
+  job.running = false; paint(T);
+  const root = page();
+  if (results[0].error) {
+    if (root) { const er = root.querySelector(".form-error"); er.textContent = `${T.err} ${results[0].input}: ${results[0].detail}. ${T.errHint}`; er.hidden = false; }
+    return;
+  }
   last = { inputs, results };
-  draw(app, T, results);
-  app.querySelector(".cro-result").scrollIntoView({ behavior: "smooth", block: "start" });
+  saveState("cro", last);
+  if (root) {
+    draw(root.parentElement, T, results);
+    root.querySelector(".cro-result").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  job = null;
 }
 
 function draw(app, T, results) {

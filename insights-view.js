@@ -1,5 +1,6 @@
 // Search Console & Analytics Insights page: upload, analyze in the browser, show opportunities.
 import { readFiles, analyzeAll, guessBrand } from "./insights.js";
+import { saveState, loadState } from "./store.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nf = (n, d = 0) => (n == null || isNaN(n) ? "—" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }));
@@ -104,8 +105,11 @@ L.en = { ...L.ar, ...{
 } };
 
 let state = { gscFiles: [], gaFiles: [], result: null, data: null };
+let restored = false;
 
-export function renderInsights(app, lang, navHTML) {
+export async function renderInsights(app, lang, navHTML) {
+  // bring back the last analysis (files and results) after a reload
+  if (!restored) { restored = true; if (!state.result) { const s = await loadState("insights"); if (s?.result) state = { ...state, ...s }; } }
   const T = L[lang] || L.ar;
   app.innerHTML = `${navHTML}<main class="wrap ins">
     <header class="ins-head reveal in"><h1>${T.title}</h1><p>${T.sub}</p></header>
@@ -172,6 +176,7 @@ async function run(app, T, lang) {
     state.data = await readFiles(files);
     state.brand = app.querySelector("#brand").value.split(/[,،]/).map((s) => s.trim()).filter(Boolean);
     state.result = analyzeAll(state.data, { brand: state.brand });
+    saveState("insights", { gscFiles: state.gscFiles, gaFiles: state.gaFiles, brand: state.brand, data: state.data, result: state.result });
     drawResult(app, T, lang);
     app.querySelector(".ins-result").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {

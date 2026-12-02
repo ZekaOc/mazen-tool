@@ -53,7 +53,7 @@ export const STR = {
     sev_warning: "Warning",
     sev_notice: "Notice",
     export: "تصدير",
-    export_pdf: "تقرير PDF", sec_export: "تحميل هذا القسم", d_avg_kb: "متوسط حجم الصورة", tool_cmp: "قارن SEO موقعك مع منافسيك قسمًا بقسم", shared_missing: "الرابط غير صحيح أو انتهت صلاحيته.", m_target: "Good Target", m_p75: "القيمة (75% من الزوار)",
+    export_pdf: "تقرير PDF", sec_export: "تحميل هذا القسم", new_audit: "تحليل جديد", last_audit: "آخر تحليل:", audit_ready: (d) => `تحليل ${d} جاهز.`, open_report: "افتح التقرير", d_avg_kb: "متوسط حجم الصورة", tool_cmp: "قارن SEO موقعك مع منافسيك قسمًا بقسم", shared_missing: "الرابط غير صحيح أو انتهت صلاحيته.", m_target: "Good Target", m_p75: "القيمة (75% من الزوار)",
     plan: {
       title: "Action Plan", desc: "خطة العمل مرتبة حسب الأولوية: ابدأ من الأعلى",
       intro: (n, now, target, quick) => `${n} مهمة لتحسين الموقع. السكور الحالي ${now}، وبعد تنفيذ الخطة كاملة يمكن أن يصل إلى ${target}. المرحلتان الأولى والثانية وحدهما تضيفان حوالي ${quick} نقطة.`,
@@ -175,7 +175,7 @@ export const STR = {
     sev_warning: "Warning",
     sev_notice: "Notice",
     export: "Export",
-    export_pdf: "PDF report", sec_export: "Download this section", d_avg_kb: "Average image size", tool_cmp: "Compare your SEO with competitors section by section", shared_missing: "This link is invalid or has expired.", m_target: "Good Target", m_p75: "Value (75th percentile)",
+    export_pdf: "PDF report", sec_export: "Download this section", new_audit: "New audit", last_audit: "Last audit:", audit_ready: (d) => `The ${d} audit is ready.`, open_report: "Open report", d_avg_kb: "Average image size", tool_cmp: "Compare your SEO with competitors section by section", shared_missing: "This link is invalid or has expired.", m_target: "Good Target", m_p75: "Value (75th percentile)",
     plan: {
       title: "Action Plan", desc: "Your fixes in priority order: start from the top",
       intro: (n, now, target, quick) => `${n} tasks to improve the site. The current score is ${now}; completing the plan can take it to ${target}. Phases 1 and 2 alone add about ${quick} points.`,

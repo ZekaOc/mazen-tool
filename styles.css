@@ -885,3 +885,8 @@ a.tool:hover { transform: translateY(-3px); border-color: var(--brand); box-shad
 .ai-bar label { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 14px; }
 .ai-prompt { width: 100%; min-height: 320px; margin-top: 14px; border: 1.5px solid var(--rule); border-radius: 14px; padding: 14px; font: 13.5px/1.7 "Readex Pro", sans-serif; resize: vertical; }
 .ai-steps { margin: 0 0 14px; padding-inline-start: 22px; display: grid; gap: 4px; font-size: 14.5px; }
+
+.toast { position: fixed; inset-inline-end: 20px; bottom: 20px; z-index: 50; background: var(--deep); color: #fff; padding: 14px 18px; border-radius: 14px; box-shadow: 0 12px 40px rgba(20,20,20,.25); font-size: 14.5px; display: flex; gap: 12px; align-items: center; max-width: calc(100% - 40px); }
+.toast a { color: var(--lilac); font-weight: 700; }
+@media print { .toast { display: none; } }
+.resume { margin: 14px 0 0; font-size: 14.5px; color: var(--graphite); } .resume a { color: var(--brand); font-weight: 600; text-decoration: none; margin-inline-start: 6px; }
