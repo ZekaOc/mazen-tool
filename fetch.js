@@ -11,16 +11,38 @@ function blocked(u) {
     /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "[::1]";
 }
 
+// Some hosts (SiteGround is the known one) refuse requests that come from Cloudflare's servers:
+// Cloudflare then answers with its own short "error code: 502" (or 520-530) instead of the page.
+// When that happens and FALLBACK_FETCH is set, the same request is sent through relay.js running
+// on another provider, so the analysis still works. Without a relay the tool says the host blocked it.
+const edgeRefused = (res) => (res.status === 502 || (res.status >= 520 && res.status <= 530)) &&
+  /cloudflare/i.test(res.headers.get("server") || "") && !res.headers.get("location");
+
 export async function onRequestGet({ request, env }) {
   const params = new URL(request.url).searchParams;
+  if (env?.FALLBACK_FETCH && params.get("via") !== "relay") {
+    const first = await handle(params, env);
+    if (!first.refused) return first.response;
+    try { await first.response.body?.cancel(); } catch {}
+    try {
+      const r = await fetch(env.FALLBACK_FETCH + "?" + params.toString(), { headers: { "x-relay-key": env.RELAY_KEY || "" }, signal: AbortSignal.timeout(25000) });
+      if (r.headers.get("x-mt")) return new Response(r.body, { status: 200, headers: r.headers });
+    } catch {}
+    return first.blocked;
+  }
+  const out = await handle(params, env);
+  return out.refused ? out.blocked : out.response;
+}
+
+async function handle(params, env) {
   let current;
-  try { current = new URL(params.get("url")); } catch { return new Response("bad url", { status: 400 }); }
+  try { current = new URL(params.get("url")); } catch { return { response: new Response("bad url", { status: 400 }) }; }
   const accept = params.get("accept") || "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
   const chain = [];
   const started = Date.now();
   let ttfb = null;
   for (let hop = 0; hop <= 6; hop++) {
-    if (env?.ALLOW_PRIVATE !== "1" && blocked(current)) return meta(new Response(null), { status: 0, error: "blocked", final: current.href, chain, started, ttfb });
+    if (env?.ALLOW_PRIVATE !== "1" && blocked(current)) return wrap(new Response(null), { status: 0, error: "blocked", final: current.href, chain, started, ttfb });
     let res;
     try {
       res = await fetch(current.href, {
@@ -29,7 +51,7 @@ export async function onRequestGet({ request, env }) {
         headers: { "user-agent": UA, accept, "accept-language": "ar,en;q=0.8" },
       });
     } catch (e) {
-      return meta(new Response(null), { status: 0, error: e.name === "TimeoutError" ? "timeout" : String(e.message || e).slice(0, 80), final: current.href, chain, started, ttfb });
+      return wrap(new Response(null), { status: 0, error: e.name === "TimeoutError" ? "timeout" : String(e.message || e).slice(0, 80), final: current.href, chain, started, ttfb });
     }
     if (ttfb === null) ttfb = Date.now() - started;
     const loc = res.headers.get("location");
@@ -39,7 +61,12 @@ export async function onRequestGet({ request, env }) {
       current = new URL(loc, current);
       continue;
     }
-    return meta(new Response(res.body), {
+    if (edgeRefused(res)) {
+      try { await res.body?.cancel(); } catch {}
+      return { refused: true, response: meta(new Response(null), { status: 0, error: "host_blocked", final: current.href, chain, started, ttfb }),
+        blocked: meta(new Response(null), { status: 0, error: "host_blocked", final: current.href, chain, started, ttfb }) };
+    }
+    return wrap(new Response(res.body), {
       status: res.status, final: current.href, chain, started, ttfb,
       ctype: res.headers.get("content-type"), robots: res.headers.get("x-robots-tag"),
       encoded: res.headers.get("content-encoding"), hsts: res.headers.get("strict-transport-security"),
@@ -51,8 +78,10 @@ export async function onRequestGet({ request, env }) {
       },
     });
   }
-  return meta(new Response(null), { status: 0, error: "too_many_redirects", final: current.href, chain, started, ttfb });
+  return wrap(new Response(null), { status: 0, error: "too_many_redirects", final: current.href, chain, started, ttfb });
 }
+
+const wrap = (res, m) => ({ response: meta(res, m) });
 
 function meta(res, m) {
   const h = new Headers({ "content-type": "application/octet-stream", "cache-control": "no-store" });

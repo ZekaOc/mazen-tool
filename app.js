@@ -183,7 +183,7 @@ async function run(domain, limit) {
     await renderHome();
     const err = app.querySelector(".form-error");
     app.querySelector("#domain").value = domain;
-    err.textContent = e.code === "unreachable" ? `${T.err_unreachable} (${e.detail || "—"})` : e.code === "invalid_domain" ? T.err_invalid : `${T.err_generic} ${e.message}`;
+    err.textContent = e.code === "unreachable" && e.detail === "host_blocked" ? T.err_host_blocked : e.code === "unreachable" ? `${T.err_unreachable} (${e.detail || "—"})` : e.code === "invalid_domain" ? T.err_invalid : `${T.err_generic} ${e.message}`;
     err.hidden = false;
   } finally { running = null; prog = null; }
 }
